@@ -171,40 +171,66 @@ class CreateDeckActivity : AppCompatActivity() {
     }
 
     private fun updateGeminiKeyButton() {
-        binding.btnGeminiKey.text = if (GeminiVisionScanner.hasApiKey(this)) {
-            "✨ Gemini ON"
-        } else {
-            "🔑 Nhập Key"
+        val baseUrl = GeminiVisionScanner.getCustomBaseUrl(this)
+        val key = GeminiVisionScanner.getApiKey(this)
+        binding.btnGeminiKey.text = when {
+            baseUrl.isNotBlank() -> "✨ 9Router"
+            key.isBlank() -> "🔑 Nhập Key"
+            GeminiVisionScanner.isOpenRouterKey(key) -> "✨ OpenRouter"
+            else -> "✨ Gemini ON"
         }
     }
 
     private fun showGeminiKeyDialog() {
-        val currentKey = GeminiVisionScanner.getApiKey(this)
-        val input = EditText(this).apply {
-            hint = "Dán Gemini API Key (AQ... hoặc AIza...)"
-            setText(currentKey)
-            setSelection(text.length)
-            setPadding(40, 30, 40, 30)
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 12)
         }
 
+        val etBaseUrl = EditText(this).apply {
+            hint = "9Router Base URL (vd: http://192.168.1.10:20128/v1)"
+            setText(GeminiVisionScanner.getCustomBaseUrl(this@CreateDeckActivity))
+            setSingleLine(true)
+        }
+        val etModel = EditText(this).apply {
+            hint = "Model 9Router (vd: gpt-4o-mini hoặc tên combo)"
+            setText(GeminiVisionScanner.getCustomModel(this@CreateDeckActivity))
+            setSingleLine(true)
+        }
+        val etKey = EditText(this).apply {
+            hint = "API Key (9Router sk-..., OpenRouter sk-or-..., Gemini)"
+            setText(GeminiVisionScanner.getApiKey(this@CreateDeckActivity))
+            setSelection(text.length)
+            setSingleLine(true)
+        }
+
+        container.addView(etBaseUrl)
+        container.addView(etModel)
+        container.addView(etKey)
+
         AlertDialog.Builder(this)
-            .setTitle("Cấu hình Gemini Vision API")
-            .setMessage("Lấy key miễn phí tại aistudio.google.com/apikey. Nếu để trống, app sẽ dùng AI Offline trên máy.")
-            .setView(input)
-            .setPositiveButton("Lưu key") { _, _ ->
-                GeminiVisionScanner.saveApiKey(this, input.text.toString())
+            .setTitle("Cấu hình AI Vision (9Router / OpenRouter / Gemini)")
+            .setMessage("• Dùng 9Router + ChatGPT: nhập IP máy tính chạy 9Router (vd http://192.168.x.x:20128/v1; Emulator dùng 10.0.2.2:20128/v1), tên model và key từ Dashboard.\n• Dùng OpenRouter / Gemini: để trống 2 ô đầu, chỉ dán API Key.")
+            .setView(container)
+            .setPositiveButton("Lưu") { _, _ ->
+                GeminiVisionScanner.saveConfig(
+                    this,
+                    apiKey = etKey.text.toString(),
+                    baseUrl = etBaseUrl.text.toString(),
+                    model = etModel.text.toString()
+                )
                 updateGeminiKeyButton()
                 val msg = if (GeminiVisionScanner.hasApiKey(this)) {
-                    "Đã bật quét ảnh bằng Gemini AI!"
+                    "Đã bật quét ảnh bằng ${GeminiVisionScanner.getProviderName(this)}!"
                 } else {
                     "Đã chuyển về AI Offline"
                 }
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
-            .setNeutralButton("Xóa key") { _, _ ->
-                GeminiVisionScanner.saveApiKey(this, "")
+            .setNeutralButton("Xóa cấu hình") { _, _ ->
+                GeminiVisionScanner.saveConfig(this, "", "", "")
                 updateGeminiKeyButton()
-                Toast.makeText(this, "Đã xóa API Key, dùng AI Offline", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Đã xóa cấu hình, dùng AI Offline", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Đóng", null)
             .show()
@@ -212,15 +238,16 @@ class CreateDeckActivity : AppCompatActivity() {
 
     private fun processImageWithAi(uri: Uri, mode: ScanMode = currentScanMode) {
         lastScannedUri = uri
-        val usingGemini = GeminiVisionScanner.hasApiKey(this)
+        val provider = GeminiVisionScanner.getProviderName(this)
         val statusMsg = when {
-            usingGemini -> "Đang phân tích ảnh bằng Gemini AI..."
+            GeminiVisionScanner.hasApiKey(this) -> "Đang phân tích ảnh bằng $provider..."
             mode == ScanMode.OBJECT -> "Đang nhận diện vật thể bằng AI Offline..."
             mode == ScanMode.OCR -> "Đang quét văn bản bằng AI OCR..."
             else -> "Đang phân tích ảnh bằng AI Offline..."
         }
         Toast.makeText(this, statusMsg, Toast.LENGTH_SHORT).show()
         binding.btnOpenCamera.isEnabled = false
+        binding.btnOpenCamera.text = "⏳ Đang quét AI..."
         binding.btnSelectPhoto.isEnabled = false
 
         lifecycleScope.launch {
@@ -233,7 +260,7 @@ class CreateDeckActivity : AppCompatActivity() {
                 if (outcome.candidates.isEmpty()) {
                     showNoScanResultDialog(mode)
                 } else {
-                    showScanResultsDialog(outcome.candidates, mode, outcome.usedGemini)
+                    showScanResultsDialog(outcome.candidates, mode, outcome.providerLabel)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -244,6 +271,7 @@ class CreateDeckActivity : AppCompatActivity() {
             } finally {
                 if (!isFinishing && !isDestroyed) {
                     binding.btnOpenCamera.isEnabled = true
+                    binding.btnOpenCamera.text = "📷 Mở Camera ngay"
                     binding.btnSelectPhoto.isEnabled = true
                 }
             }
@@ -274,7 +302,7 @@ class CreateDeckActivity : AppCompatActivity() {
     private fun showScanResultsDialog(
         candidates: List<ScannedVocabCandidate>,
         usedMode: ScanMode,
-        usedGemini: Boolean
+        providerLabel: String
     ) {
         val labels = candidates.map { c ->
             val defText = c.definition.ifBlank { "chưa có nghĩa" }
@@ -288,10 +316,9 @@ class CreateDeckActivity : AppCompatActivity() {
         val checked = BooleanArray(candidates.size) { true }
         val altMode = if (usedMode == ScanMode.OBJECT) ScanMode.OCR else ScanMode.OBJECT
         val altLabel = if (altMode == ScanMode.OBJECT) "Thử Quét vật thể" else "Thử Quét văn bản"
-        val titlePrefix = if (usedGemini) "Kết quả Gemini AI" else "Kết quả AI Offline"
 
         val builder = AlertDialog.Builder(this)
-            .setTitle("$titlePrefix (${candidates.size} từ)")
+            .setTitle("Kết quả $providerLabel (${candidates.size} từ)")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 checked[which] = isChecked
             }

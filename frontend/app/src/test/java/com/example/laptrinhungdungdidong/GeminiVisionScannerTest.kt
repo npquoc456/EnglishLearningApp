@@ -3,6 +3,7 @@ package com.example.laptrinhungdungdidong
 import com.example.laptrinhungdungdidong.utils.GeminiVisionScanner
 import com.example.laptrinhungdungdidong.utils.ScanMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,5 +93,63 @@ class GeminiVisionScannerTest {
             }
         """.trimIndent()
         assertEquals("[{\"term\":\"cup\",\"definition\":\"cốc\"}]", GeminiVisionScanner.extractInteractionText(outputsJson))
+    }
+
+    @Test
+    fun openRouterHelpers_detectKeyAndExtractContent() {
+        assertTrue(GeminiVisionScanner.isOpenRouterKey("sk-or-v1-abc123"))
+        assertFalse(GeminiVisionScanner.isOpenRouterKey("AQ.Ab8RN6Test"))
+
+        val stringContentJson = """
+            {
+              "choices": [
+                {
+                  "message": {
+                    "role": "assistant",
+                    "content": "[{\"term\":\"laptop\",\"definition\":\"máy tính xách tay\"}]"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(
+            "[{\"term\":\"laptop\",\"definition\":\"máy tính xách tay\"}]",
+            GeminiVisionScanner.extractOpenRouterText(stringContentJson)
+        )
+
+        val arrayContentJson = """
+            {
+              "choices": [
+                {
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      {"type": "text", "text": "[{\"term\":\"mug\",\"definition\":\"cốc\"}]"}
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(
+            "[{\"term\":\"mug\",\"definition\":\"cốc\"}]",
+            GeminiVisionScanner.extractOpenRouterText(arrayContentJson)
+        )
+    }
+
+    @Test
+    fun buildChatCompletionsUrl_normalizesNineRouterUrls() {
+        assertEquals(
+            "http://192.168.1.5:20128/v1/chat/completions",
+            GeminiVisionScanner.buildChatCompletionsUrl("http://192.168.1.5:20128")
+        )
+        assertEquals(
+            "http://192.168.1.5:20128/v1/chat/completions",
+            GeminiVisionScanner.buildChatCompletionsUrl("http://192.168.1.5:20128/v1/")
+        )
+        assertEquals(
+            "http://192.168.1.5:20128/v1/chat/completions",
+            GeminiVisionScanner.buildChatCompletionsUrl("http://192.168.1.5:20128/v1/chat/completions")
+        )
     }
 }

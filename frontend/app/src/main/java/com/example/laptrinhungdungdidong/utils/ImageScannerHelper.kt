@@ -55,7 +55,8 @@ data class ScannedVocabCandidate(
 data class ScanOutcome(
     val candidates: List<ScannedVocabCandidate>,
     val usedGemini: Boolean,
-    val fallbackNotice: String? = null
+    val fallbackNotice: String? = null,
+    val providerLabel: String = "AI Offline"
 )
 
 object ImageScannerHelper {
@@ -215,24 +216,31 @@ object ImageScannerHelper {
         uri: Uri,
         mode: ScanMode
     ): ScanOutcome {
+        val hasGemini = GeminiVisionScanner.hasApiKey(context)
+        val decodeMaxDim = if (hasGemini) {
+            if (mode == ScanMode.OBJECT) 640 else 960
+        } else {
+            1280
+        }
         val bitmap = withContext(Dispatchers.IO) {
-            decodeOrientedBitmap(context, uri)
+            decodeOrientedBitmap(context, uri, decodeMaxDim)
         }
         try {
             var fallbackNotice: String? = null
 
-            if (GeminiVisionScanner.hasApiKey(context)) {
+            if (hasGemini) {
+                val providerName = GeminiVisionScanner.getProviderName(context)
                 val geminiRes = GeminiVisionScanner.scanBitmap(context, bitmap, mode)
                 if (geminiRes.isSuccess) {
                     val items = geminiRes.getOrNull().orEmpty()
                     if (items.isNotEmpty()) {
                         val needsEnrich = items.any { it.definition.isBlank() }
                         val finalItems = if (needsEnrich) enrichCandidates(items) else items
-                        return ScanOutcome(finalItems, usedGemini = true)
+                        return ScanOutcome(finalItems, usedGemini = true, providerLabel = providerName)
                     }
                 } else {
                     val reason = geminiRes.exceptionOrNull()?.message ?: "Lỗi kết nối"
-                    fallbackNotice = "Gemini AI lỗi ($reason), đã chuyển sang AI Offline"
+                    fallbackNotice = "$providerName lỗi ($reason), đã chuyển sang AI Offline"
                 }
             }
 

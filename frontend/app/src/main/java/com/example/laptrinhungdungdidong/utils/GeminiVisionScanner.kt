@@ -20,15 +20,26 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Gemini Vision API client for accurate object recognition and bilingual OCR.
- * Uses Gemini Interactions API (gemini-4-hydrogen) with fallback to generateContent (gemini-flash-latest).
+ * Cloud Vision AI client supporting:
+ * - OpenRouter (`sk-or-...` keys via `openrouter/free` multimodal router)
+ * - Google Gemini (`AQ...` / `AIza...` keys via Interactions API Flash rotation + generateContent fallback)
  */
 object GeminiVisionScanner {
 
     private const val PREFS_NAME = "gemini_prefs"
     private const val KEY_API = "gemini_api_key"
+    private const val KEY_CUSTOM_BASE_URL = "custom_base_url"
+    private const val KEY_CUSTOM_MODEL = "custom_model"
+    private const val DEFAULT_9ROUTER_MODEL = "gpt-4o-mini"
     private const val INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
-    private const val INTERACTIONS_MODEL = "gemini-4-hydrogen"
+    private const val OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+    private const val OPENROUTER_MODEL = "openrouter/free"
+    private val GEMINI_INTERACTION_MODELS = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.8-flash",
+        "gemini-4-hydrogen"
+    )
     private const val GENERATE_FALLBACK_MODEL = "gemini-flash-latest"
 
     private val client: OkHttpClient by lazy {
@@ -55,39 +66,234 @@ object GeminiVisionScanner {
         }
     }
 
-    fun hasApiKey(context: Context): Boolean = getApiKey(context).isNotBlank()
+    fun getCustomBaseUrl(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val userUrl = prefs.getString(KEY_CUSTOM_BASE_URL, null)?.trim().orEmpty()
+        return userUrl.ifEmpty { BuildConfig.CUSTOM_AI_BASE_URL.trim() }
+    }
+
+    fun getCustomModel(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val userModel = prefs.getString(KEY_CUSTOM_MODEL, null)?.trim().orEmpty()
+        return userModel.ifEmpty { BuildConfig.CUSTOM_AI_MODEL.trim() }
+    }
+
+    fun saveConfig(context: Context, apiKey: String, baseUrl: String, model: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        val cleanKey = apiKey.replace(Regex("\\s+"), "")
+        val cleanUrl = baseUrl.trim()
+        val cleanModel = model.trim()
+
+        if (cleanKey.isEmpty()) editor.remove(KEY_API) else editor.putString(KEY_API, cleanKey)
+        if (cleanUrl.isEmpty()) editor.remove(KEY_CUSTOM_BASE_URL) else editor.putString(KEY_CUSTOM_BASE_URL, cleanUrl)
+        if (cleanModel.isEmpty()) editor.remove(KEY_CUSTOM_MODEL) else editor.putString(KEY_CUSTOM_MODEL, cleanModel)
+        editor.apply()
+    }
+
+    fun hasApiKey(context: Context): Boolean =
+        getCustomBaseUrl(context).isNotBlank() || getApiKey(context).isNotBlank()
+
+    fun isOpenRouterKey(apiKey: String): Boolean =
+        apiKey.trim().startsWith("sk-or-", ignoreCase = true)
+
+    fun getProviderName(context: Context): String {
+        val baseUrl = getCustomBaseUrl(context)
+        val key = getApiKey(context)
+        return when {
+            baseUrl.isNotBlank() -> "9Router AI"
+            key.isBlank() -> "AI Offline"
+            isOpenRouterKey(key) -> "OpenRouter AI"
+            else -> "Gemini AI"
+        }
+    }
+
+    fun buildChatCompletionsUrl(rawBaseUrl: String): String {
+        val trimmed = rawBaseUrl.trim().trimEnd('/')
+        return when {
+            trimmed.endsWith("/chat/completions", ignoreCase = true) -> trimmed
+            trimmed.endsWith("/v1", ignoreCase = true) -> "$trimmed/chat/completions"
+            else -> "$trimmed/v1/chat/completions"
+        }
+    }
 
     suspend fun scanBitmap(
         context: Context,
         bitmap: Bitmap,
         mode: ScanMode
     ): Result<List<ScannedVocabCandidate>> = withContext(Dispatchers.IO) {
+        val customBaseUrl = getCustomBaseUrl(context)
         val apiKey = getApiKey(context)
-        if (apiKey.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Chưa cấu hình Gemini API Key"))
+        if (customBaseUrl.isBlank() && apiKey.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Chưa cấu hình API Key"))
         }
 
-        val jpegBase64 = encodeBitmapToBase64(bitmap)
+        val jpegBase64 = encodeBitmapToBase64(bitmap, mode)
         val prompt = buildPrompt(mode)
 
-        val interactionRes = callInteractionsApi(apiKey, prompt, jpegBase64, mode)
-        if (interactionRes.isSuccess) return@withContext interactionRes
+        if (customBaseUrl.isNotBlank()) {
+            val endpoint = buildChatCompletionsUrl(customBaseUrl)
+            val configuredModel = getCustomModel(context)
+            val initialModel = configuredModel.ifBlank {
+                discoverNineRouterModel(customBaseUrl, apiKey) ?: DEFAULT_9ROUTER_MODEL
+            }
+            val res = callOpenAiCompatibleApi(
+                endpointUrl = endpoint,
+                apiKey = apiKey,
+                model = initialModel,
+                prompt = prompt,
+                jpegBase64 = jpegBase64,
+                mode = mode,
+                source = "9ROUTER",
+                addOpenRouterHeaders = false
+            )
+            if (res.isSuccess) return@withContext res
 
-        val err = interactionRes.exceptionOrNull()?.message.orEmpty()
-        if (err.contains("HTTP 404") || err.contains("HTTP 400") || err.contains("HTTP 403")) {
+            val err = res.exceptionOrNull()?.message.orEmpty()
+            if (err.contains("HTTP 400") || err.contains("HTTP 404")) {
+                val discovered = discoverNineRouterModel(customBaseUrl, apiKey)
+                if (!discovered.isNullOrBlank() && discovered != initialModel) {
+                    return@withContext callOpenAiCompatibleApi(
+                        endpointUrl = endpoint,
+                        apiKey = apiKey,
+                        model = discovered,
+                        prompt = prompt,
+                        jpegBase64 = jpegBase64,
+                        mode = mode,
+                        source = "9ROUTER",
+                        addOpenRouterHeaders = false
+                    )
+                }
+            }
+            return@withContext res
+        }
+
+        if (isOpenRouterKey(apiKey)) {
+            return@withContext callOpenAiCompatibleApi(
+                endpointUrl = OPENROUTER_URL,
+                apiKey = apiKey,
+                model = OPENROUTER_MODEL,
+                prompt = prompt,
+                jpegBase64 = jpegBase64,
+                mode = mode,
+                source = "OPENROUTER",
+                addOpenRouterHeaders = true
+            )
+        }
+
+        var lastError: Result<List<ScannedVocabCandidate>> =
+            Result.failure(IllegalStateException("Không gọi được Gemini"))
+
+        for (model in GEMINI_INTERACTION_MODELS) {
+            var res = callInteractionsApi(model, apiKey, prompt, jpegBase64, mode, includeGenConfig = true)
+            if (res.isSuccess) return@withContext res
+
+            val err = res.exceptionOrNull()?.message.orEmpty()
+            if (err.contains("HTTP 400")) {
+                res = callInteractionsApi(model, apiKey, prompt, jpegBase64, mode, includeGenConfig = false)
+                if (res.isSuccess) return@withContext res
+            }
+            lastError = res
+
+            val retryable = err.contains("HTTP 404") || err.contains("HTTP 429") ||
+                err.contains("HTTP 503") || err.contains("HTTP 400")
+            if (!retryable) break
+        }
+
+        val err = lastError.exceptionOrNull()?.message.orEmpty()
+        if (err.contains("HTTP 404") || err.contains("HTTP 400") || err.contains("HTTP 403") || err.contains("HTTP 429")) {
             val fallbackRes = callGenerateContentFallback(apiKey, prompt, jpegBase64, mode)
             if (fallbackRes.isSuccess) return@withContext fallbackRes
         }
-        interactionRes
+        lastError
+    }
+
+    private fun discoverNineRouterModel(rawBaseUrl: String, apiKey: String): String? {
+        val base = rawBaseUrl.trim().trimEnd('/')
+        val modelsUrl = when {
+            base.endsWith("/chat/completions", ignoreCase = true) ->
+                base.removeSuffix("/chat/completions") + "/models"
+            base.endsWith("/v1", ignoreCase = true) -> "$base/models"
+            else -> "$base/v1/models"
+        }
+        val builder = Request.Builder().url(modelsUrl).get()
+        if (apiKey.isNotBlank()) {
+            builder.addHeader("Authorization", "Bearer $apiKey")
+        }
+        return try {
+            client.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val body = response.body?.string().orEmpty()
+                val data = JsonParser.parseString(body).asJsonObject.getAsJsonArray("data") ?: return null
+                val ids = data.mapNotNull { el ->
+                    el.takeIf { it.isJsonObject }?.asJsonObject?.get("id")?.takeIf { !it.isJsonNull }?.asString?.trim()
+                }.filter { it.isNotEmpty() }
+                if (ids.isEmpty()) return null
+                ids.firstOrNull { it.contains("gpt-4o", ignoreCase = true) }
+                    ?: ids.firstOrNull { it.contains("gpt-5", ignoreCase = true) }
+                    ?: ids.firstOrNull { it.contains("chatgpt", ignoreCase = true) }
+                    ?: ids.firstOrNull { it.startsWith("cx/", ignoreCase = true) }
+                    ?: ids.first()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun callOpenAiCompatibleApi(
+        endpointUrl: String,
+        apiKey: String,
+        model: String,
+        prompt: String,
+        jpegBase64: String,
+        mode: ScanMode,
+        source: String,
+        addOpenRouterHeaders: Boolean
+    ): Result<List<ScannedVocabCandidate>> {
+        val bodyJson = buildOpenAiCompatibleBody(model, prompt, jpegBase64)
+        val builder = Request.Builder()
+            .url(endpointUrl)
+            .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        if (apiKey.isNotBlank()) {
+            builder.addHeader("Authorization", "Bearer $apiKey")
+        }
+        if (addOpenRouterHeaders) {
+            builder.addHeader("HTTP-Referer", "https://flashcardvn.app")
+            builder.addHeader("X-Title", "Flashcard VN")
+        }
+        val request = builder.build()
+
+        return try {
+            client.newCall(request).execute().use { response ->
+                val respBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return Result.failure(IllegalStateException(formatHttpError(response.code, respBody)))
+                }
+                val text = extractOpenRouterText(respBody)
+                if (text.isBlank()) {
+                    return Result.failure(IllegalStateException("$source không trả về kết quả"))
+                }
+                val parsed = parseGeminiJson(text, mode, source = source)
+                if (parsed.isEmpty()) {
+                    Result.failure(IllegalStateException("Không đọc được JSON từ $source"))
+                } else {
+                    Result.success(parsed)
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     private fun callInteractionsApi(
+        model: String,
         apiKey: String,
         prompt: String,
         jpegBase64: String,
-        mode: ScanMode
+        mode: ScanMode,
+        includeGenConfig: Boolean
     ): Result<List<ScannedVocabCandidate>> {
-        val bodyJson = buildInteractionsBody(prompt, jpegBase64)
+        val bodyJson = buildInteractionsBody(model, prompt, jpegBase64, includeGenConfig)
         val request = Request.Builder()
             .url(INTERACTIONS_URL)
             .addHeader("x-goog-api-key", apiKey)
@@ -162,6 +368,35 @@ object GeminiVisionScanner {
         return if (!detail.isNullOrBlank()) "HTTP $code: $detail" else "HTTP $code"
     }
 
+    fun extractOpenRouterText(respBody: String): String {
+        val root = try {
+            JsonParser.parseString(respBody).asJsonObject
+        } catch (_: Exception) {
+            return ""
+        }
+        val message = root.getAsJsonArray("choices")
+            ?.firstOrNull()
+            ?.asJsonObject
+            ?.getAsJsonObject("message")
+            ?: return ""
+
+        val contentEl = message.get("content") ?: return ""
+        if (contentEl.isJsonPrimitive) {
+            return contentEl.asString.trim()
+        }
+        if (contentEl.isJsonArray) {
+            val sb = StringBuilder()
+            for (el in contentEl.asJsonArray) {
+                if (!el.isJsonObject) continue
+                val obj = el.asJsonObject
+                val text = obj.get("text")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+                if (text.isNotBlank()) sb.append(text).append('\n')
+            }
+            return sb.toString().trim()
+        }
+        return ""
+    }
+
     fun extractInteractionText(respBody: String): String {
         val root = try {
             JsonParser.parseString(respBody).asJsonObject
@@ -217,34 +452,63 @@ object GeminiVisionScanner {
 
     private fun buildPrompt(mode: ScanMode): String {
         val baseSchema = """
-            Return ONLY a valid JSON array (no markdown, no explanation) of objects with exact keys:
-            - "term": English word or short phrase (lowercase, no numbering)
-            - "definition": concise natural Vietnamese meaning
-            - "phonetic": IPA pronunciation (e.g. "/ˈkɒf.i mʌɡ/") or ""
-            - "wordType": one of "noun", "verb", "adj", "adv", "phrase"
+            Output ONLY a JSON array: [{"term":"english","definition":"nghĩa tiếng Việt","phonetic":"IPA","wordType":"noun|verb|adj|adv|phrase"}]. No markdown.
         """.trimIndent()
 
         return when (mode) {
             ScanMode.OBJECT -> """
-                You are an English vocabulary assistant. Identify up to 10 distinct, specific physical objects visible in this image (avoid generic words like "object", "product", "material", "thing", "background").
+                Identify up to 6 main specific objects in this image (no generic words like object, product, material, thing).
                 $baseSchema
             """.trimIndent()
 
             ScanMode.OCR -> """
-                You are an English vocabulary assistant. Extract up to 30 English vocabulary words or English-Vietnamese pairs from this document, book page, table, or handwritten note. Keep Vietnamese diacritics accurate. If only English words appear, provide accurate Vietnamese definitions.
+                Extract up to 15 English vocabulary words or English-Vietnamese pairs from this image; translate English-only words to concise Vietnamese.
                 $baseSchema
             """.trimIndent()
 
             ScanMode.AUTO -> """
-                You are an English vocabulary assistant.
-                - If this image is a document, book, vocabulary list, or handwritten note with readable words, extract up to 30 English vocabulary items (and keep/translate their Vietnamese meanings accurately).
-                - Otherwise, identify up to 10 distinct, specific physical objects visible in the image (avoid generic words like "object", "product", "material", "thing").
+                If readable vocabulary text/book appears, extract up to 15 English-Vietnamese pairs; otherwise identify up to 6 specific physical objects.
                 $baseSchema
             """.trimIndent()
         }
     }
 
-    private fun buildInteractionsBody(prompt: String, jpegBase64: String): String {
+    private fun buildOpenAiCompatibleBody(model: String, prompt: String, jpegBase64: String): String {
+        val textPart = JsonObject().apply {
+            addProperty("type", "text")
+            addProperty("text", prompt)
+        }
+        val imageUrlObj = JsonObject().apply {
+            addProperty("url", "data:image/jpeg;base64,$jpegBase64")
+        }
+        val imagePart = JsonObject().apply {
+            addProperty("type", "image_url")
+            add("image_url", imageUrlObj)
+        }
+        val contentArray = JsonArray().apply {
+            add(textPart)
+            add(imagePart)
+        }
+        val messageObj = JsonObject().apply {
+            addProperty("role", "user")
+            add("content", contentArray)
+        }
+        val messages = JsonArray().apply { add(messageObj) }
+
+        return JsonObject().apply {
+            addProperty("model", model)
+            addProperty("temperature", 0.1)
+            addProperty("max_tokens", 1024)
+            add("messages", messages)
+        }.toString()
+    }
+
+    private fun buildInteractionsBody(
+        model: String,
+        prompt: String,
+        jpegBase64: String,
+        includeGenConfig: Boolean
+    ): String {
         val textInput = JsonObject().apply {
             addProperty("type", "text")
             addProperty("text", prompt)
@@ -259,8 +523,15 @@ object GeminiVisionScanner {
             add(imageInput)
         }
         return JsonObject().apply {
-            addProperty("model", INTERACTIONS_MODEL)
+            addProperty("model", model)
             add("input", inputArray)
+            if (includeGenConfig) {
+                add("generation_config", JsonObject().apply {
+                    addProperty("thinking_level", "low")
+                    addProperty("temperature", 0.1)
+                    addProperty("max_output_tokens", 1024)
+                })
+            }
         }.toString()
     }
 
@@ -290,8 +561,9 @@ object GeminiVisionScanner {
         }.toString()
     }
 
-    private fun encodeBitmapToBase64(bitmap: Bitmap): String {
-        val maxDim = 1024
+    private fun encodeBitmapToBase64(bitmap: Bitmap, mode: ScanMode): String {
+        val maxDim = if (mode == ScanMode.OBJECT) 512 else 800
+        val quality = if (mode == ScanMode.OBJECT) 68 else 72
         val longest = max(bitmap.width, bitmap.height)
         val scaled = if (longest > maxDim) {
             val ratio = maxDim.toFloat() / longest.toFloat()
@@ -304,14 +576,18 @@ object GeminiVisionScanner {
 
         val out = ByteArrayOutputStream()
         try {
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
         } finally {
             if (scaled !== bitmap) scaled.recycle()
         }
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
-    fun parseGeminiJson(rawText: String, mode: ScanMode): List<ScannedVocabCandidate> {
+    fun parseGeminiJson(
+        rawText: String,
+        mode: ScanMode,
+        source: String = "GEMINI"
+    ): List<ScannedVocabCandidate> {
         var cleaned = rawText.trim()
             .removePrefix("```json")
             .removePrefix("```JSON")
@@ -367,7 +643,7 @@ object GeminiVisionScanner {
                     phonetic = phonetic,
                     wordType = wordType.ifBlank { if (mode == ScanMode.OBJECT) "noun" else "" },
                     confidence = null,
-                    source = "GEMINI"
+                    source = source
                 )
             )
             if (results.size >= 30) break
