@@ -89,6 +89,10 @@ dependencies {
     // Google ML Kit On-Device Translation (English <-> Vietnamese)
     implementation("com.google.mlkit:translate:17.0.3")
 
+    // ML Kit Image Labeling & Object Detection for Object Scanning
+    implementation("com.google.mlkit:image-labeling:17.0.9")
+    implementation("com.google.mlkit:object-detection:17.0.2")
+
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)

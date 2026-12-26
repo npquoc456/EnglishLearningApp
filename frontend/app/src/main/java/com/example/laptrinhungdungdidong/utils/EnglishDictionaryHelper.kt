@@ -13,7 +13,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
@@ -251,4 +253,11 @@ object EnglishDictionaryHelper {
             onResult(suggestion?.definitions?.firstOrNull())
         }
     }
+
+    suspend fun lookupSuspend(query: String): WordSuggestion? =
+        suspendCancellableCoroutine { cont ->
+            lookup(query) { result ->
+                if (cont.isActive) cont.resume(result)
+            }
+        }
 }

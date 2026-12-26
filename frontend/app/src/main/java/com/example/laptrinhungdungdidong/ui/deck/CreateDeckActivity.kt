@@ -16,6 +16,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
+import com.example.laptrinhungdungdidong.R
 import com.example.laptrinhungdungdidong.data.api.ApiClient
 import com.example.laptrinhungdungdidong.data.models.CardCreateRequest
 import com.example.laptrinhungdungdidong.data.models.DeckCreateRequest
@@ -23,11 +24,12 @@ import com.example.laptrinhungdungdidong.data.session.SessionManager
 import com.example.laptrinhungdungdidong.databinding.ActivityCreateDeckBinding
 import com.example.laptrinhungdungdidong.databinding.ItemCreateCardRowBinding
 import com.example.laptrinhungdungdidong.utils.EnglishDictionaryHelper
+import com.example.laptrinhungdungdidong.utils.ImageScannerHelper
+import com.example.laptrinhungdungdidong.utils.ScanMode
+import com.example.laptrinhungdungdidong.utils.ScannedVocabCandidate
 import com.example.laptrinhungdungdidong.utils.TtsHelper
 import com.google.android.material.chip.Chip
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -38,16 +40,18 @@ class CreateDeckActivity : AppCompatActivity() {
     private val cardViews = mutableListOf<ItemCreateCardRowBinding>()
     private val maxCardsPerDeck = 50
     private var cameraImageUri: Uri? = null
+    private var currentScanMode = ScanMode.AUTO
+    private var lastScannedUri: Uri? = null
 
     private val takePictureLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         if (success && cameraImageUri != null) {
-            processImageWithOcr(cameraImageUri!!)
+            processImageWithAi(cameraImageUri!!)
         }
     }
 
     private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
-            processImageWithOcr(uri)
+            processImageWithAi(uri)
         }
     }
 
@@ -85,7 +89,22 @@ class CreateDeckActivity : AppCompatActivity() {
             addCardRow("", "", "", "", "", "")
         }
 
-        // Camera OCR buttons
+        // Scan mode selector
+        binding.btnScanModeAuto.setOnClickListener {
+            currentScanMode = ScanMode.AUTO
+            updateScanModeUi()
+        }
+        binding.btnScanModeObject.setOnClickListener {
+            currentScanMode = ScanMode.OBJECT
+            updateScanModeUi()
+        }
+        binding.btnScanModeOcr.setOnClickListener {
+            currentScanMode = ScanMode.OCR
+            updateScanModeUi()
+        }
+        updateScanModeUi()
+
+        // Camera AI buttons
         binding.btnOpenCamera.setOnClickListener { checkPermissionAndLaunchCamera() }
         binding.btnMethodCamera.setOnClickListener { checkPermissionAndLaunchCamera() }
         binding.btnSelectPhoto.setOnClickListener { pickImageLauncher.launch("image/*") }
@@ -120,26 +139,150 @@ class CreateDeckActivity : AppCompatActivity() {
         }
     }
 
-    private fun processImageWithOcr(uri: Uri) {
-        Toast.makeText(this, "Đang quét từ vựng bằng AI OCR...", Toast.LENGTH_SHORT).show()
-        try {
-            val inputImage = InputImage.fromFilePath(this, uri)
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            recognizer.process(inputImage)
-                .addOnSuccessListener { visionText ->
-                    val text = visionText.text
-                    if (text.isBlank()) {
-                        Toast.makeText(this, "Không tìm thấy văn bản trong hình ảnh", Toast.LENGTH_LONG).show()
-                    } else {
-                        parseAndPopulateExtractedText(text)
-                    }
-                }
-                .addOnFailureListener { e ->
-                    Toast.makeText(this, "Lỗi nhận diện văn bản: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
-        } catch (e: Exception) {
-            Toast.makeText(this, "Lỗi xử lý ảnh: ${e.message}", Toast.LENGTH_SHORT).show()
+    private fun updateScanModeUi() {
+        val activeBg = android.content.res.ColorStateList.valueOf(ContextCompat.getColor(this, R.color.white))
+        val inactiveBg = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#33FFFFFF"))
+        val activeText = ContextCompat.getColor(this, R.color.primary)
+        val inactiveText = ContextCompat.getColor(this, R.color.white)
+
+        val mapping = listOf(
+            binding.btnScanModeAuto to ScanMode.AUTO,
+            binding.btnScanModeObject to ScanMode.OBJECT,
+            binding.btnScanModeOcr to ScanMode.OCR
+        )
+        for ((btn, mode) in mapping) {
+            val selected = mode == currentScanMode
+            btn.backgroundTintList = if (selected) activeBg else inactiveBg
+            btn.setTextColor(if (selected) activeText else inactiveText)
         }
+    }
+
+    private fun processImageWithAi(uri: Uri, mode: ScanMode = currentScanMode) {
+        lastScannedUri = uri
+        val statusMsg = when (mode) {
+            ScanMode.OBJECT -> "Đang nhận diện vật thể bằng AI..."
+            ScanMode.OCR -> "Đang quét văn bản bằng AI OCR..."
+            ScanMode.AUTO -> "Đang phân tích ảnh bằng AI..."
+        }
+        Toast.makeText(this, statusMsg, Toast.LENGTH_SHORT).show()
+        binding.btnOpenCamera.isEnabled = false
+        binding.btnSelectPhoto.isEnabled = false
+
+        lifecycleScope.launch {
+            try {
+                val candidates = ImageScannerHelper.scanImage(this@CreateDeckActivity, uri, mode)
+                if (isFinishing || isDestroyed) return@launch
+                if (candidates.isEmpty()) {
+                    showNoScanResultDialog(mode)
+                } else {
+                    showScanResultsDialog(candidates, mode)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isFinishing && !isDestroyed) {
+                    Toast.makeText(this@CreateDeckActivity, "Lỗi phân tích ảnh: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                if (!isFinishing && !isDestroyed) {
+                    binding.btnOpenCamera.isEnabled = true
+                    binding.btnSelectPhoto.isEnabled = true
+                }
+            }
+        }
+    }
+
+    private fun showNoScanResultDialog(failedMode: ScanMode) {
+        val altMode = if (failedMode == ScanMode.OBJECT) ScanMode.OCR else ScanMode.OBJECT
+        val altLabel = if (altMode == ScanMode.OBJECT) "Quét vật thể" else "Quét văn bản"
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Không nhận diện được từ vựng")
+            .setMessage("Ảnh chưa đủ rõ hoặc không tìm thấy vật thể/chữ phù hợp. Bạn có thể thử chế độ $altLabel trên chính ảnh này hoặc chụp lại rõ hơn.")
+            .setNegativeButton("Đóng", null)
+        val uri = lastScannedUri
+        if (uri != null) {
+            builder.setPositiveButton("Thử $altLabel") { _, _ ->
+                currentScanMode = altMode
+                updateScanModeUi()
+                processImageWithAi(uri, altMode)
+            }
+        }
+        builder.show()
+    }
+
+    private fun showScanResultsDialog(candidates: List<ScannedVocabCandidate>, usedMode: ScanMode) {
+        val labels = candidates.map { c ->
+            val defText = c.definition.ifBlank { "chưa có nghĩa" }
+            if (c.source == "OBJECT" && c.confidence != null) {
+                "${c.term} (${(c.confidence * 100).toInt()}%) — $defText"
+            } else {
+                "${c.term} — $defText"
+            }
+        }.toTypedArray()
+
+        val checked = BooleanArray(candidates.size) { true }
+        val altMode = if (usedMode == ScanMode.OBJECT) ScanMode.OCR else ScanMode.OBJECT
+        val altLabel = if (altMode == ScanMode.OBJECT) "Thử Quét vật thể" else "Thử Quét văn bản"
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Kết quả quét AI (${candidates.size} từ)")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("Thêm vào bộ thẻ") { _, _ ->
+                val selected = candidates.filterIndexed { idx, _ -> checked[idx] }
+                if (selected.isNotEmpty()) {
+                    populateScannedCandidates(selected)
+                } else {
+                    Toast.makeText(this, "Chưa chọn từ nào để thêm", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Hủy", null)
+
+        val uri = lastScannedUri
+        if (uri != null) {
+            builder.setNeutralButton(altLabel) { _, _ ->
+                currentScanMode = altMode
+                updateScanModeUi()
+                processImageWithAi(uri, altMode)
+            }
+        }
+        builder.show()
+    }
+
+    private fun populateScannedCandidates(candidates: List<ScannedVocabCandidate>) {
+        if (cardViews.size == 1) {
+            val first = cardViews.first()
+            if (first.etTerm.text.isNullOrBlank() && first.etDefinition.text.isNullOrBlank()) {
+                binding.llCardsContainer.removeView(first.root)
+                cardViews.clear()
+            }
+        }
+
+        val remainingSlots = (maxCardsPerDeck - cardViews.size).coerceAtLeast(0)
+        val accepted = candidates.take(remainingSlots)
+        if (accepted.isEmpty()) {
+            Toast.makeText(this, "Mỗi bộ thẻ tối đa $maxCardsPerDeck thẻ", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        for (item in accepted) {
+            addCardRow(
+                term = item.term,
+                definition = item.definition,
+                phonetic = item.phonetic,
+                wordType = item.wordType.ifBlank { "noun" },
+                example = "",
+                synonyms = ""
+            )
+        }
+
+        val message = if (accepted.size < candidates.size) {
+            "Đã thêm ${accepted.size}/${candidates.size} thẻ (giới hạn $maxCardsPerDeck thẻ/bộ)"
+        } else {
+            "Đã thêm ${accepted.size} thẻ từ vựng!"
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun showPasteTextDialog() {

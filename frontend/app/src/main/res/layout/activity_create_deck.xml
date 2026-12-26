@@ -215,7 +215,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Quét tài liệu với AI OCR"
+                                android:text="Quét vật thể &amp; Tài liệu với AI"
                                 android:textColor="@color/white"
                                 android:textSize="14sp"
                                 android:textStyle="bold" />
@@ -224,10 +224,63 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="Chụp sách hoặc ghi chú để trích xuất tự động danh sách từ vựng kèm nghĩa chỉ trong 3 giây."
+                                android:text="Chụp đồ vật xung quanh hoặc trang sách để tự động nhận diện từ vựng tiếng Anh, phiên âm &amp; nghĩa tiếng Việt."
                                 android:textColor="#FEE2E2"
                                 android:textSize="11sp" />
                         </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Scan Mode Selector -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btnScanModeAuto"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginEnd="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="0dp"
+                            android:paddingHorizontal="4dp"
+                            android:text="✨ Tự động"
+                            android:textAllCaps="false"
+                            android:textColor="@color/primary"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/white" />
+
+                        <Button
+                            android:id="@+id/btnScanModeObject"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginHorizontal="2dp"
+                            android:layout_weight="1"
+                            android:minHeight="0dp"
+                            android:paddingHorizontal="4dp"
+                            android:text="📦 Vật thể"
+                            android:textAllCaps="false"
+                            android:textColor="@color/white"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="#33FFFFFF" />
+
+                        <Button
+                            android:id="@+id/btnScanModeOcr"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:minHeight="0dp"
+                            android:paddingHorizontal="4dp"
+                            android:text="📄 Văn bản"
+                            android:textAllCaps="false"
+                            android:textColor="@color/white"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="#33FFFFFF" />
                     </LinearLayout>
 
                     <LinearLayout
