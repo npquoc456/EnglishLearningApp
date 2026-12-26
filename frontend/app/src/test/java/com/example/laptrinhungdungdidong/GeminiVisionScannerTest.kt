@@ -39,7 +39,7 @@ class GeminiVisionScannerTest {
     }
 
     @Test
-    fun parseGeminiJson_parsesWrappedObjectAndDeduplicates() {
+    fun parseGeminiJson_parsesWrappedObjectAndSurroundingProse() {
         val raw = """
             {
               "items": [
@@ -54,6 +54,43 @@ class GeminiVisionScannerTest {
         assertEquals(1, result.size)
         assertEquals("Resilient", result[0].term)
         assertEquals("kiên cường", result[0].definition)
+
+        val proseWrapped = """
+            Here are the objects:
+            [{"term": "keyboard", "definition": "bàn phím", "phonetic": "/ˈkiː.bɔːd/", "wordType": "noun"}]
+            Hope this helps!
+        """.trimIndent()
+        val proseResult = GeminiVisionScanner.parseGeminiJson(proseWrapped, ScanMode.OBJECT)
+        assertEquals(1, proseResult.size)
+        assertEquals("keyboard", proseResult[0].term)
         assertTrue(GeminiVisionScanner.parseGeminiJson("not-json", ScanMode.AUTO).isEmpty())
+    }
+
+    @Test
+    fun extractInteractionText_supportsStepsAndLegacyOutputs() {
+        val stepsJson = """
+            {
+              "id": "v1_123",
+              "status": "completed",
+              "steps": [
+                {
+                  "type": "model_output",
+                  "content": [
+                    {"type": "text", "text": "[{\"term\":\"pen\",\"definition\":\"bút\"}]"}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals("[{\"term\":\"pen\",\"definition\":\"bút\"}]", GeminiVisionScanner.extractInteractionText(stepsJson))
+
+        val outputsJson = """
+            {
+              "outputs": [
+                {"type": "text", "text": "[{\"term\":\"cup\",\"definition\":\"cốc\"}]"}
+              ]
+            }
+        """.trimIndent()
+        assertEquals("[{\"term\":\"cup\",\"definition\":\"cốc\"}]", GeminiVisionScanner.extractInteractionText(outputsJson))
     }
 }

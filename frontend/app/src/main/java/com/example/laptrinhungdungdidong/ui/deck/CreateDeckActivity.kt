@@ -181,7 +181,7 @@ class CreateDeckActivity : AppCompatActivity() {
     private fun showGeminiKeyDialog() {
         val currentKey = GeminiVisionScanner.getApiKey(this)
         val input = EditText(this).apply {
-            hint = "Dán Gemini API Key (AIza...)"
+            hint = "Dán Gemini API Key (AQ... hoặc AIza...)"
             setText(currentKey)
             setSelection(text.length)
             setPadding(40, 30, 40, 30)
