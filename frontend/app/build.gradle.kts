@@ -13,6 +13,10 @@ val localConfig = Properties().apply {
 }
 val phoneApiHost = localConfig.getProperty("phoneApiHost", "127.0.0.1").trim()
 val publicApiBaseUrl = localConfig.getProperty("publicApiBaseUrl", "https://api.54.254.11.111.sslip.io/").trim()
+val geminiApiKey = localConfig.getProperty("geminiApiKey", "").trim()
+require(!geminiApiKey.contains('"') && !geminiApiKey.contains('\\')) {
+    "geminiApiKey must not contain quotes or backslashes"
+}
 if (publicApiBaseUrl.isNotEmpty()) {
     require(publicApiBaseUrl.startsWith("https://") &&
             publicApiBaseUrl.endsWith("/") &&
@@ -37,6 +41,7 @@ android {
         versionName = "1.0"
         buildConfigField("String", "PHONE_API_BASE_URL", "\"http://$phoneApiHost:8080/\"")
         buildConfigField("String", "PUBLIC_API_BASE_URL", "\"$publicApiBaseUrl\"")
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -52,6 +52,12 @@ data class ScannedVocabCandidate(
     val source: String = "OCR"
 )
 
+data class ScanOutcome(
+    val candidates: List<ScannedVocabCandidate>,
+    val usedGemini: Boolean,
+    val fallbackNotice: String? = null
+)
+
 object ImageScannerHelper {
 
     private const val DETECTOR_MODEL = "efficientdet_lite2.tflite"
@@ -202,11 +208,34 @@ object ImageScannerHelper {
         context: Context,
         uri: Uri,
         mode: ScanMode
-    ): List<ScannedVocabCandidate> {
+    ): List<ScannedVocabCandidate> = scanImageDetailed(context, uri, mode).candidates
+
+    suspend fun scanImageDetailed(
+        context: Context,
+        uri: Uri,
+        mode: ScanMode
+    ): ScanOutcome {
         val bitmap = withContext(Dispatchers.IO) {
             decodeOrientedBitmap(context, uri)
         }
         try {
+            var fallbackNotice: String? = null
+
+            if (GeminiVisionScanner.hasApiKey(context)) {
+                val geminiRes = GeminiVisionScanner.scanBitmap(context, bitmap, mode)
+                if (geminiRes.isSuccess) {
+                    val items = geminiRes.getOrNull().orEmpty()
+                    if (items.isNotEmpty()) {
+                        val needsEnrich = items.any { it.definition.isBlank() }
+                        val finalItems = if (needsEnrich) enrichCandidates(items) else items
+                        return ScanOutcome(finalItems, usedGemini = true)
+                    }
+                } else {
+                    val reason = geminiRes.exceptionOrNull()?.message ?: "Lỗi kết nối"
+                    fallbackNotice = "Gemini AI lỗi ($reason), đã chuyển sang AI Offline"
+                }
+            }
+
             val rawCandidates = when (mode) {
                 ScanMode.OCR -> runOcr(bitmap)
                 ScanMode.OBJECT -> withContext(Dispatchers.Default) {
@@ -225,8 +254,14 @@ object ImageScannerHelper {
                     }
                 }
             }
-            if (rawCandidates.isEmpty()) return emptyList()
-            return enrichCandidates(rawCandidates)
+            if (rawCandidates.isEmpty()) {
+                return ScanOutcome(emptyList(), usedGemini = false, fallbackNotice = fallbackNotice)
+            }
+            return ScanOutcome(
+                candidates = enrichCandidates(rawCandidates),
+                usedGemini = false,
+                fallbackNotice = fallbackNotice
+            )
         } finally {
             bitmap.recycle()
         }

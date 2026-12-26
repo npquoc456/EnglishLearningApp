@@ -24,6 +24,7 @@ import com.example.laptrinhungdungdidong.data.session.SessionManager
 import com.example.laptrinhungdungdidong.databinding.ActivityCreateDeckBinding
 import com.example.laptrinhungdungdidong.databinding.ItemCreateCardRowBinding
 import com.example.laptrinhungdungdidong.utils.EnglishDictionaryHelper
+import com.example.laptrinhungdungdidong.utils.GeminiVisionScanner
 import com.example.laptrinhungdungdidong.utils.ImageScannerHelper
 import com.example.laptrinhungdungdidong.utils.ScanMode
 import com.example.laptrinhungdungdidong.utils.ScannedVocabCandidate
@@ -93,16 +94,28 @@ class CreateDeckActivity : AppCompatActivity() {
         binding.btnScanModeAuto.setOnClickListener {
             currentScanMode = ScanMode.AUTO
             updateScanModeUi()
+        updateGeminiKeyButton()
+
+        binding.btnGeminiKey.setOnClickListener { showGeminiKeyDialog() }
         }
         binding.btnScanModeObject.setOnClickListener {
             currentScanMode = ScanMode.OBJECT
             updateScanModeUi()
+        updateGeminiKeyButton()
+
+        binding.btnGeminiKey.setOnClickListener { showGeminiKeyDialog() }
         }
         binding.btnScanModeOcr.setOnClickListener {
             currentScanMode = ScanMode.OCR
             updateScanModeUi()
+        updateGeminiKeyButton()
+
+        binding.btnGeminiKey.setOnClickListener { showGeminiKeyDialog() }
         }
         updateScanModeUi()
+        updateGeminiKeyButton()
+
+        binding.btnGeminiKey.setOnClickListener { showGeminiKeyDialog() }
 
         // Camera AI buttons
         binding.btnOpenCamera.setOnClickListener { checkPermissionAndLaunchCamera() }
@@ -157,12 +170,54 @@ class CreateDeckActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateGeminiKeyButton() {
+        binding.btnGeminiKey.text = if (GeminiVisionScanner.hasApiKey(this)) {
+            "✨ Gemini ON"
+        } else {
+            "🔑 Nhập Key"
+        }
+    }
+
+    private fun showGeminiKeyDialog() {
+        val currentKey = GeminiVisionScanner.getApiKey(this)
+        val input = EditText(this).apply {
+            hint = "Dán Gemini API Key (AIza...)"
+            setText(currentKey)
+            setSelection(text.length)
+            setPadding(40, 30, 40, 30)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Cấu hình Gemini Vision API")
+            .setMessage("Lấy key miễn phí tại aistudio.google.com/apikey. Nếu để trống, app sẽ dùng AI Offline trên máy.")
+            .setView(input)
+            .setPositiveButton("Lưu key") { _, _ ->
+                GeminiVisionScanner.saveApiKey(this, input.text.toString())
+                updateGeminiKeyButton()
+                val msg = if (GeminiVisionScanner.hasApiKey(this)) {
+                    "Đã bật quét ảnh bằng Gemini AI!"
+                } else {
+                    "Đã chuyển về AI Offline"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Xóa key") { _, _ ->
+                GeminiVisionScanner.saveApiKey(this, "")
+                updateGeminiKeyButton()
+                Toast.makeText(this, "Đã xóa API Key, dùng AI Offline", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
     private fun processImageWithAi(uri: Uri, mode: ScanMode = currentScanMode) {
         lastScannedUri = uri
-        val statusMsg = when (mode) {
-            ScanMode.OBJECT -> "Đang nhận diện vật thể bằng AI..."
-            ScanMode.OCR -> "Đang quét văn bản bằng AI OCR..."
-            ScanMode.AUTO -> "Đang phân tích ảnh bằng AI..."
+        val usingGemini = GeminiVisionScanner.hasApiKey(this)
+        val statusMsg = when {
+            usingGemini -> "Đang phân tích ảnh bằng Gemini AI..."
+            mode == ScanMode.OBJECT -> "Đang nhận diện vật thể bằng AI Offline..."
+            mode == ScanMode.OCR -> "Đang quét văn bản bằng AI OCR..."
+            else -> "Đang phân tích ảnh bằng AI Offline..."
         }
         Toast.makeText(this, statusMsg, Toast.LENGTH_SHORT).show()
         binding.btnOpenCamera.isEnabled = false
@@ -170,12 +225,15 @@ class CreateDeckActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             try {
-                val candidates = ImageScannerHelper.scanImage(this@CreateDeckActivity, uri, mode)
+                val outcome = ImageScannerHelper.scanImageDetailed(this@CreateDeckActivity, uri, mode)
                 if (isFinishing || isDestroyed) return@launch
-                if (candidates.isEmpty()) {
+                if (!outcome.fallbackNotice.isNullOrBlank()) {
+                    Toast.makeText(this@CreateDeckActivity, outcome.fallbackNotice, Toast.LENGTH_LONG).show()
+                }
+                if (outcome.candidates.isEmpty()) {
                     showNoScanResultDialog(mode)
                 } else {
-                    showScanResultsDialog(candidates, mode)
+                    showScanResultsDialog(outcome.candidates, mode, outcome.usedGemini)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -204,13 +262,20 @@ class CreateDeckActivity : AppCompatActivity() {
             builder.setPositiveButton("Thử $altLabel") { _, _ ->
                 currentScanMode = altMode
                 updateScanModeUi()
+        updateGeminiKeyButton()
+
+        binding.btnGeminiKey.setOnClickListener { showGeminiKeyDialog() }
                 processImageWithAi(uri, altMode)
             }
         }
         builder.show()
     }
 
-    private fun showScanResultsDialog(candidates: List<ScannedVocabCandidate>, usedMode: ScanMode) {
+    private fun showScanResultsDialog(
+        candidates: List<ScannedVocabCandidate>,
+        usedMode: ScanMode,
+        usedGemini: Boolean
+    ) {
         val labels = candidates.map { c ->
             val defText = c.definition.ifBlank { "chưa có nghĩa" }
             if (c.source == "OBJECT" && c.confidence != null) {
@@ -223,9 +288,10 @@ class CreateDeckActivity : AppCompatActivity() {
         val checked = BooleanArray(candidates.size) { true }
         val altMode = if (usedMode == ScanMode.OBJECT) ScanMode.OCR else ScanMode.OBJECT
         val altLabel = if (altMode == ScanMode.OBJECT) "Thử Quét vật thể" else "Thử Quét văn bản"
+        val titlePrefix = if (usedGemini) "Kết quả Gemini AI" else "Kết quả AI Offline"
 
         val builder = AlertDialog.Builder(this)
-            .setTitle("Kết quả quét AI (${candidates.size} từ)")
+            .setTitle("$titlePrefix (${candidates.size} từ)")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 checked[which] = isChecked
             }
@@ -244,6 +310,9 @@ class CreateDeckActivity : AppCompatActivity() {
             builder.setNeutralButton(altLabel) { _, _ ->
                 currentScanMode = altMode
                 updateScanModeUi()
+        updateGeminiKeyButton()
+
+        binding.btnGeminiKey.setOnClickListener { showGeminiKeyDialog() }
                 processImageWithAi(uri, altMode)
             }
         }
