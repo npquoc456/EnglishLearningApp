@@ -13,6 +13,18 @@ val localConfig = Properties().apply {
 }
 val phoneApiHost = localConfig.getProperty("phoneApiHost", "127.0.0.1").trim()
 val publicApiBaseUrl = localConfig.getProperty("publicApiBaseUrl", "https://api.54.254.11.111.sslip.io/").trim()
+val geminiApiKey = localConfig.getProperty("geminiApiKey", "").trim()
+val customAiBaseUrl = localConfig.getProperty("customAiBaseUrl", "").trim()
+val customAiModel = localConfig.getProperty("customAiModel", "").trim()
+require(!geminiApiKey.contains('"') && !geminiApiKey.contains('\\')) {
+    "geminiApiKey must not contain quotes or backslashes"
+}
+require(!customAiBaseUrl.contains('"') && !customAiBaseUrl.contains('\\')) {
+    "customAiBaseUrl must not contain quotes or backslashes"
+}
+require(!customAiModel.contains('"') && !customAiModel.contains('\\')) {
+    "customAiModel must not contain quotes or backslashes"
+}
 if (publicApiBaseUrl.isNotEmpty()) {
     require(publicApiBaseUrl.startsWith("https://") &&
             publicApiBaseUrl.endsWith("/") &&
@@ -37,6 +49,9 @@ android {
         versionName = "1.0"
         buildConfigField("String", "PHONE_API_BASE_URL", "\"http://$phoneApiHost:8080/\"")
         buildConfigField("String", "PUBLIC_API_BASE_URL", "\"$publicApiBaseUrl\"")
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+        buildConfigField("String", "CUSTOM_AI_BASE_URL", "\"$customAiBaseUrl\"")
+        buildConfigField("String", "CUSTOM_AI_MODEL", "\"$customAiModel\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -64,6 +79,10 @@ android {
         viewBinding = true
         buildConfig = true
     }
+
+    androidResources {
+        noCompress += "tflite"
+    }
 }
 
 dependencies {
@@ -88,6 +107,9 @@ dependencies {
 
     // Google ML Kit On-Device Translation (English <-> Vietnamese)
     implementation("com.google.mlkit:translate:17.0.3")
+
+    // MediaPipe Tasks Vision (Offline TFLite Object Detection & 1000-class Image Classification)
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)

@@ -11,8 +11,8 @@ import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import com.example.laptrinhungdungdidong.MainActivity
 import com.example.laptrinhungdungdidong.data.api.ApiClient
+import com.example.laptrinhungdungdidong.data.api.DemoApiService
 import com.example.laptrinhungdungdidong.data.models.UserLoginRequest
-import com.example.laptrinhungdungdidong.data.models.UserResponse
 import com.example.laptrinhungdungdidong.data.session.SessionManager
 import com.example.laptrinhungdungdidong.databinding.ActivityLoginBinding
 import kotlinx.coroutines.launch
@@ -45,8 +45,13 @@ class LoginActivity : AppCompatActivity() {
             performLogin()
         }
 
-        // The demo account is not provisioned on RDS; do not suggest a fake login.
-        binding.btnQuickLogin.visibility = View.GONE
+        binding.btnQuickLogin.visibility = View.VISIBLE
+        binding.btnQuickLogin.setOnClickListener {
+            DemoApiService.reset()
+            sessionManager.startDemoSession(DemoApiService.defaultDemoUser())
+            Toast.makeText(this, "Đang vào chế độ Demo", Toast.LENGTH_SHORT).show()
+            goToMainActivity()
+        }
 
         binding.btnNavRegister.setOnClickListener {
             startActivity(Intent(this, RegisterActivity::class.java))
