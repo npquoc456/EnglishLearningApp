@@ -7,11 +7,12 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import com.google.android.gms.tasks.Task
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.imageclassifier.ImageClassifier
+import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.label.ImageLabeling
-import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
-import com.google.mlkit.vision.objects.ObjectDetection
-import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,9 @@ data class ScannedVocabCandidate(
 
 object ImageScannerHelper {
 
+    private const val DETECTOR_MODEL = "efficientdet_lite2.tflite"
+    private const val CLASSIFIER_MODEL = "efficientnet_lite2.tflite"
+
     private val LEADING_BULLET_REGEX = Regex("^\\s*(?:\\d+[\\.\\)\\-:]|[•●▪\\-–—\\*])\\s*")
     private val SEPARATOR_REGEX = Regex("[:–—\\-=]")
     private val MULTI_SPACE_REGEX = Regex("\\s{2,}|\t")
@@ -64,7 +68,9 @@ object ImageScannerHelper {
         "snapshot", "photography", "still life", "close-up", "macro photography",
         "monochrome", "black-and-white", "darkness", "shadow", "space", "event",
         "art", "illustration", "graphic design", "screenshot", "multimedia",
-        "software", "circle", "oval", "symmetry", "line art"
+        "software", "circle", "oval", "symmetry", "line art",
+        "home good", "fashion good", "place", "goods", "object", "thing",
+        "background", "unknown", "???"
     )
 
     fun parseOcrLines(lines: List<OcrLineBox>): List<ScannedVocabCandidate> {
@@ -123,7 +129,6 @@ object ImageScannerHelper {
             if (ordered.size >= 2) {
                 val firstText = ordered.first().text.replace(LEADING_BULLET_REGEX, "").trim()
                 val restText = ordered.drop(1).joinToString(" ") { it.text.trim() }.trim()
-                // If first column already contains a separator, parse each line independently
                 if (SEPARATOR_REGEX.containsMatchIn(firstText)) {
                     for (box in ordered) {
                         parseSingleLine(box.text, ::addCandidate)
@@ -159,22 +164,33 @@ object ImageScannerHelper {
             return
         }
 
-        // Single English word/phrase without definition -> keep for auto-translation
         if (ENGLISH_TERM_REGEX.matches(cleaned) && cleaned.split(Regex("\\s+")).size <= 3) {
             onFound(cleaned, "")
         }
     }
 
-    fun filterObjectLabels(rawLabels: List<Pair<String, Float>>): List<Pair<String, Float>> {
+    fun normalizeObjectLabel(raw: String): String {
+        val cleaned = raw.replace('_', ' ').trim()
+        if (cleaned.isEmpty()) return ""
+        val parts = cleaned.split(',')
+            .map { it.trim().lowercase(Locale.US) }
+            .filter { it.isNotEmpty() && it !in GENERIC_LABELS }
+        if (parts.isEmpty()) return ""
+        return parts.minByOrNull { it.length } ?: parts.first()
+    }
+
+    fun filterObjectLabels(
+        rawLabels: List<Pair<String, Float>>,
+        minConfidence: Float = 0.25f
+    ): List<Pair<String, Float>> {
         val bestByLabel = linkedMapOf<String, Pair<String, Float>>()
         for ((rawName, confidence) in rawLabels) {
-            val trimmed = rawName.trim()
-            if (trimmed.isEmpty() || confidence < 0.55f) continue
-            val key = trimmed.lowercase(Locale.US)
-            if (key in GENERIC_LABELS) continue
-            val existing = bestByLabel[key]
+            if (confidence < minConfidence) continue
+            val normalized = normalizeObjectLabel(rawName)
+            if (normalized.isEmpty()) continue
+            val existing = bestByLabel[normalized]
             if (existing == null || confidence > existing.second) {
-                bestByLabel[key] = trimmed to confidence
+                bestByLabel[normalized] = normalized to confidence
             }
         }
         return bestByLabel.values
@@ -193,14 +209,18 @@ object ImageScannerHelper {
         try {
             val rawCandidates = when (mode) {
                 ScanMode.OCR -> runOcr(bitmap)
-                ScanMode.OBJECT -> runObjectScan(bitmap)
+                ScanMode.OBJECT -> withContext(Dispatchers.Default) {
+                    runObjectScan(context, bitmap)
+                }
                 ScanMode.AUTO -> {
                     val ocrResults = runOcr(bitmap)
                     val hasPairedDefs = ocrResults.any { it.definition.isNotBlank() }
                     if (hasPairedDefs || ocrResults.size >= 3) {
                         ocrResults
                     } else {
-                        val objectResults = runObjectScan(bitmap)
+                        val objectResults = withContext(Dispatchers.Default) {
+                            runObjectScan(context, bitmap)
+                        }
                         if (objectResults.isNotEmpty()) objectResults else ocrResults
                     }
                 }
@@ -234,69 +254,90 @@ object ImageScannerHelper {
         return parseOcrLines(lines)
     }
 
-    private suspend fun runObjectScan(bitmap: Bitmap): List<ScannedVocabCandidate> {
+    private fun runObjectScan(context: Context, bitmap: Bitmap): List<ScannedVocabCandidate> {
         val collected = mutableListOf<Pair<String, Float>>()
-        val fullImage = InputImage.fromBitmap(bitmap, 0)
+        val fullMpImage = BitmapImageBuilder(bitmap).build()
+        val detectedBoxes = mutableListOf<android.graphics.RectF>()
 
-        val labeler = ImageLabeling.getClient(
-            ImageLabelerOptions.Builder()
-                .setConfidenceThreshold(0.55f)
-                .build()
-        )
+        // Step 1: EfficientDet-Lite2 Object Detector (80 COCO classes + bounding boxes)
+        val detectorOptions = ObjectDetector.ObjectDetectorOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath(DETECTOR_MODEL).build())
+            .setRunningMode(RunningMode.IMAGE)
+            .setScoreThreshold(0.35f)
+            .setMaxResults(8)
+            .build()
+        val detector = ObjectDetector.createFromOptions(context, detectorOptions)
         try {
-            val fullLabels = labeler.process(fullImage).awaitResult()
-            for (lbl in fullLabels) {
-                collected.add(lbl.text to lbl.confidence)
+            val detectionResult = detector.detect(fullMpImage)
+            for (det in detectionResult.detections()) {
+                val box = det.boundingBox()
+                if (box.width() >= 48f && box.height() >= 48f && detectedBoxes.size < 4) {
+                    detectedBoxes.add(box)
+                }
+                for (cat in det.categories()) {
+                    val name = cat.categoryName()
+                    if (!name.isNullOrBlank() && name != "???") {
+                        collected.add(name to cat.score())
+                    }
+                }
             }
-        } catch (_: Exception) {
+        } finally {
+            detector.close()
         }
 
-        val detector = ObjectDetection.getClient(
-            ObjectDetectorOptions.Builder()
-                .setDetectorMode(ObjectDetectorOptions.SINGLE_IMAGE_MODE)
-                .enableMultipleObjects()
-                .enableClassification()
-                .build()
-        )
+        // Step 2: EfficientNet-Lite2 Image Classifier (1000 ImageNet classes on full image + crops)
+        val classifierOptions = ImageClassifier.ImageClassifierOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath(CLASSIFIER_MODEL).build())
+            .setRunningMode(RunningMode.IMAGE)
+            .setScoreThreshold(0.25f)
+            .setMaxResults(5)
+            .build()
+        val classifier = ImageClassifier.createFromOptions(context, classifierOptions)
         try {
-            val detectedObjects = detector.process(fullImage).awaitResult()
-            val validObjects = detectedObjects
-                .filter { it.boundingBox.width() >= 48 && it.boundingBox.height() >= 48 }
-                .take(5)
-
-            for (obj in validObjects) {
-                for (lbl in obj.labels) {
-                    collected.add(lbl.text to lbl.confidence)
+            val fullResult = classifier.classify(fullMpImage)
+            for (classification in fullResult.classificationResult().classifications()) {
+                for (cat in classification.categories()) {
+                    val name = cat.categoryName()
+                    if (!name.isNullOrBlank()) {
+                        collected.add(name to cat.score())
+                    }
                 }
-                val box = obj.boundingBox
+            }
+
+            for (box in detectedBoxes) {
                 val padX = (box.width() * 0.1f).toInt()
                 val padY = (box.height() * 0.1f).toInt()
-                val left = max(0, box.left - padX)
-                val top = max(0, box.top - padY)
-                val right = min(bitmap.width, box.right + padX)
-                val bottom = min(bitmap.height, box.bottom + padY)
+                val left = max(0, box.left.toInt() - padX)
+                val top = max(0, box.top.toInt() - padY)
+                val right = min(bitmap.width, box.right.toInt() + padX)
+                val bottom = min(bitmap.height, box.bottom.toInt() + padY)
                 val cropW = right - left
                 val cropH = bottom - top
                 if (cropW >= 48 && cropH >= 48) {
                     val cropBitmap = Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
                     try {
-                        val cropImage = InputImage.fromBitmap(cropBitmap, 0)
-                        val cropLabels = labeler.process(cropImage).awaitResult()
-                        for (lbl in cropLabels) {
-                            collected.add(lbl.text to lbl.confidence)
+                        val cropMp = BitmapImageBuilder(cropBitmap).build()
+                        val cropResult = classifier.classify(cropMp)
+                        for (classification in cropResult.classificationResult().classifications()) {
+                            for (cat in classification.categories()) {
+                                val name = cat.categoryName()
+                                if (!name.isNullOrBlank()) {
+                                    collected.add(name to cat.score())
+                                }
+                            }
                         }
-                    } catch (_: Exception) {
                     } finally {
                         cropBitmap.recycle()
                     }
                 }
             }
-        } catch (_: Exception) {
+        } finally {
+            classifier.close()
         }
 
-        return filterObjectLabels(collected).map { (label, conf) ->
+        return filterObjectLabels(collected, minConfidence = 0.25f).map { (label, conf) ->
             ScannedVocabCandidate(
-                term = label.lowercase(Locale.US),
+                term = label,
                 definition = "",
                 wordType = "noun",
                 confidence = conf,
@@ -338,12 +379,16 @@ object ImageScannerHelper {
     private fun decodeOrientedBitmap(context: Context, uri: Uri, maxDim: Int = 1280): Bitmap {
         val resolver = context.contentResolver
 
-        val orientation = resolver.openInputStream(uri)?.use { stream ->
-            ExifInterface(stream).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
-            )
-        } ?: ExifInterface.ORIENTATION_NORMAL
+        val orientation = try {
+            resolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { stream ->
@@ -355,7 +400,10 @@ object ImageScannerHelper {
             sampleSize *= 2
         }
 
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
         val decoded = resolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: throw IllegalArgumentException("Không thể đọc ảnh từ thiết bị")
@@ -366,12 +414,19 @@ object ImageScannerHelper {
             ExifInterface.ORIENTATION_ROTATE_270 -> 270f
             else -> 0f
         }
-        if (rotationDegrees == 0f) return decoded
+        val oriented = if (rotationDegrees != 0f) {
+            val matrix = Matrix().apply { postRotate(rotationDegrees) }
+            val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            if (rotated !== decoded) decoded.recycle()
+            rotated
+        } else {
+            decoded
+        }
 
-        val matrix = Matrix().apply { postRotate(rotationDegrees) }
-        val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-        if (rotated !== decoded) decoded.recycle()
-        return rotated
+        if (oriented.config == Bitmap.Config.ARGB_8888) return oriented
+        val argb = oriented.copy(Bitmap.Config.ARGB_8888, false)
+        oriented.recycle()
+        return argb
     }
 
     private suspend fun <T> Task<T>.awaitResult(): T =

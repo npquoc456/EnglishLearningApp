@@ -45,21 +45,32 @@ class ImageScannerHelperTest {
     }
 
     @Test
+    fun normalizeObjectLabel_handlesImageNetCommaAndUnderscore() {
+        assertEquals("ballpen", ImageScannerHelper.normalizeObjectLabel("ballpoint, ballpoint_pen, ballpen"))
+        assertEquals("coffee mug", ImageScannerHelper.normalizeObjectLabel("coffee_mug"))
+        assertEquals("", ImageScannerHelper.normalizeObjectLabel("Home good"))
+    }
+
+    @Test
     fun filterObjectLabels_filtersGenericDeduplicatesAndSorts() {
         val raw = listOf(
             "Product" to 0.95f,
+            "Home good" to 0.92f,
+            "Fashion good" to 0.90f,
             "Photography" to 0.90f,
             "Laptop" to 0.72f,
             "laptop" to 0.88f,
             "Keyboard" to 0.81f,
-            "Coffee" to 0.40f
+            "coffee_mug" to 0.32f,
+            "LowConf" to 0.15f
         )
 
-        val filtered = ImageScannerHelper.filterObjectLabels(raw)
-        assertEquals(2, filtered.size)
-        assertEquals("laptop", filtered[0].first.lowercase())
+        val filtered = ImageScannerHelper.filterObjectLabels(raw, minConfidence = 0.25f)
+        assertEquals(3, filtered.size)
+        assertEquals("laptop", filtered[0].first)
         assertEquals(0.88f, filtered[0].second)
-        assertEquals("Keyboard", filtered[1].first)
-        assertTrue(filtered.none { it.first.equals("Product", ignoreCase = true) })
+        assertEquals("keyboard", filtered[1].first)
+        assertEquals("coffee mug", filtered[2].first)
+        assertTrue(filtered.none { it.first in setOf("product", "home good", "fashion good") })
     }
 }

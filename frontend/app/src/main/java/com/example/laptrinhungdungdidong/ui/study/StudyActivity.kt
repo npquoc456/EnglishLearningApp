@@ -99,6 +99,16 @@ class StudyActivity : AppCompatActivity() {
         binding.btnFlipCard.setOnClickListener { flipCard() }
         binding.btnFlipBack.setOnClickListener { flipCard() }
         binding.btnCardAudio.setOnClickListener { getCurrentCard()?.let { ttsHelper.speak(it.term) } }
+        binding.btnCardAudioSlow.setOnClickListener {
+            getCurrentCard()?.let { ttsHelper.speak(it.term, slow = true) }
+        }
+        updateAccentButton()
+        binding.btnToggleAccent.setOnClickListener {
+            val next = if (ttsHelper.getAccent() == TtsHelper.ACCENT_US) TtsHelper.ACCENT_UK else TtsHelper.ACCENT_US
+            ttsHelper.setAccent(next)
+            updateAccentButton()
+            getCurrentCard()?.let { ttsHelper.speak(it.term) }
+        }
         binding.btnCardMic.setOnClickListener {
             when {
                 recorder.isRecording -> stopRecording()
@@ -221,6 +231,14 @@ class StudyActivity : AppCompatActivity() {
     }
 
     private fun getCurrentCard(): CardResponse? = cardsList.getOrNull(currentIndex)
+
+    private fun updateAccentButton() {
+        binding.btnToggleAccent.text = if (ttsHelper.getAccent() == TtsHelper.ACCENT_UK) {
+            "🇬🇧 UK"
+        } else {
+            "🇺🇸 US"
+        }
+    }
 
     private fun displayCurrentCard() {
         if (recorder.isRecording) stopRecording()

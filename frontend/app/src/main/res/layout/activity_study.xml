@@ -264,6 +264,32 @@
                             android:textSize="12sp"
                             android:textStyle="bold" />
 
+                        <TextView
+                            android:id="@+id/btnToggleAccent"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_pill_gray"
+                            android:gravity="center"
+                            android:paddingHorizontal="10dp"
+                            android:text="🇺🇸 US"
+                            android:textColor="@color/text_primary"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnCardAudioSlow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_outline_button"
+                            android:gravity="center"
+                            android:paddingHorizontal="10dp"
+                            android:text="0.75x"
+                            android:textColor="@color/primary"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
                         <ImageView
                             android:id="@+id/btnCardAudio"
                             android:layout_width="40dp"
