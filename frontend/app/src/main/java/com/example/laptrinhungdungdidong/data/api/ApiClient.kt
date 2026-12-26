@@ -53,7 +53,14 @@ object ApiClient {
             .build()
     }
 
-    val service: ApiService by lazy {
+    private val remoteService: ApiService by lazy {
         retrofit.create(ApiService::class.java)
     }
+
+    val service: ApiService
+        get() = if (SessionManager(FlashcardApp.instance).isDemoMode()) {
+            DemoApiService
+        } else {
+            remoteService
+        }
 }

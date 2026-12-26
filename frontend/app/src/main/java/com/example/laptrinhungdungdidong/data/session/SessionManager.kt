@@ -16,6 +16,19 @@ class SessionManager(context: Context) {
         private const val KEY_USER = "key_logged_user"
         private const val KEY_ACCESS_TOKEN = "key_access_token"
         private const val KEY_IS_LOGGED_IN = "key_is_logged_in"
+        private const val KEY_IS_DEMO_MODE = "key_is_demo_mode"
+    }
+
+    fun isDemoMode(): Boolean = prefs.getBoolean(KEY_IS_DEMO_MODE, false)
+
+    fun startDemoSession(demoUser: UserResponse) {
+        val userJson = gson.toJson(demoUser.copy(accessToken = null))
+        prefs.edit()
+            .putString(KEY_USER, userJson)
+            .putBoolean(KEY_IS_LOGGED_IN, true)
+            .putBoolean(KEY_IS_DEMO_MODE, true)
+            .remove(KEY_ACCESS_TOKEN)
+            .apply()
     }
 
     fun saveUser(user: UserResponse) {
@@ -25,6 +38,7 @@ class SessionManager(context: Context) {
             .putBoolean(KEY_IS_LOGGED_IN, true)
         if (!user.accessToken.isNullOrBlank()) {
             editor.putString(KEY_ACCESS_TOKEN, user.accessToken)
+            editor.putBoolean(KEY_IS_DEMO_MODE, false)
         }
         editor.apply()
     }
@@ -41,6 +55,9 @@ class SessionManager(context: Context) {
     fun getAuthToken(): String? = prefs.getString(KEY_ACCESS_TOKEN, null)
 
     fun isLoggedIn(): Boolean {
+        if (isDemoMode()) {
+            return prefs.getBoolean(KEY_IS_LOGGED_IN, false) && getUser() != null
+        }
         // A stale JWT should go back to the login screen rather than failing every API request.
         val token = getAuthToken() ?: return false
         val notExpired = try {

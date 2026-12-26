@@ -142,7 +142,7 @@
                     app:cornerRadius="12dp"
                     app:strokeColor="@color/primary"
                     app:strokeWidth="1.5dp"
-                    android:text="⚡ Đăng nhập nhanh (Tài khoản mẫu)"
+                    android:text="⚡ Bỏ qua đăng nhập (Vào thẳng Demo)"
                     android:textAllCaps="false"
                     android:textColor="@color/primary"
                     android:textSize="13sp"
