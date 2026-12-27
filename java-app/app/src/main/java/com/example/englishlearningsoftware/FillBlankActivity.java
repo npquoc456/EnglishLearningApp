@@ -74,6 +74,7 @@ public class FillBlankActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_fill_blank);
+        EdgeToEdgeHelper.apply(findViewById(R.id.fillRoot));
 
         bindViews();
         setupChipListeners();

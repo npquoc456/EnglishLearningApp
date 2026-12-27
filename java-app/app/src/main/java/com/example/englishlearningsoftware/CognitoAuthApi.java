@@ -222,6 +222,27 @@ public class CognitoAuthApi {
         return buildIdpRequest(region, "ResendConfirmationCode", payload);
     }
 
+    static Request buildForgotPasswordRequest(String region, String clientId, String email)
+            throws JSONException {
+        JSONObject payload = new JSONObject();
+        payload.put("ClientId", clientId);
+        payload.put("Username", email);
+        return buildIdpRequest(region, "ForgotPassword", payload);
+    }
+
+    static Request buildConfirmForgotPasswordRequest(String region,
+                                                     String clientId,
+                                                     String email,
+                                                     String code,
+                                                     String newPassword) throws JSONException {
+        JSONObject payload = new JSONObject();
+        payload.put("ClientId", clientId);
+        payload.put("Username", email);
+        payload.put("ConfirmationCode", code);
+        payload.put("Password", newPassword);
+        return buildIdpRequest(region, "ConfirmForgotPassword", payload);
+    }
+
     private static Request buildIdpRequest(String region, String action, JSONObject payload) {
         String endpoint = "https://cognito-idp." + region + ".amazonaws.com/";
         return new Request.Builder()
@@ -330,6 +351,28 @@ public class CognitoAuthApi {
             return enqueueSimpleRequest(request, callback);
         } catch (JSONException e) {
             callback.onError("ClientError", "Không thể gửi lại mã xác thực.");
+            return null;
+        }
+    }
+
+    public Call forgotPassword(String email, SimpleCallback callback) {
+        try {
+            Request request = buildForgotPasswordRequest(
+                    BuildConfig.COGNITO_REGION, BuildConfig.COGNITO_CLIENT_ID, email);
+            return enqueueSimpleRequest(request, callback);
+        } catch (JSONException e) {
+            callback.onError("ClientError", "Không thể tạo yêu cầu quên mật khẩu.");
+            return null;
+        }
+    }
+
+    public Call confirmForgotPassword(String email, String code, String newPassword, SimpleCallback callback) {
+        try {
+            Request request = buildConfirmForgotPasswordRequest(
+                    BuildConfig.COGNITO_REGION, BuildConfig.COGNITO_CLIENT_ID, email, code, newPassword);
+            return enqueueSimpleRequest(request, callback);
+        } catch (JSONException e) {
+            callback.onError("ClientError", "Không thể tạo yêu cầu đặt lại mật khẩu.");
             return null;
         }
     }

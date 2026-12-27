@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="learning_counter" />
+    <item type="id" name="learning_question" />
+    <item type="id" name="learning_play_audio" />
+    <item type="id" name="learning_check" />
+    <item type="id" name="learning_answer" />
+    <item type="id" name="learning_speak" />
+    <item type="id" name="learning_feedback" />
+    <item type="id" name="learning_next" />
+    <item type="id" name="learning_result_score" />
+    <item type="id" name="learning_retry" />
+    <item type="id" name="learning_ai_input" />
+    <item type="id" name="learning_ai_status" />
+    <item type="id" name="learning_ai_evaluate" />
+    <item type="id" name="learning_ai_sample" />
+    <item type="id" name="learning_ai_result" />
+    <item type="id" name="learning_ai_history" />
+    <item type="id" name="learning_ai_score" />
+    <item type="id" name="learning_ai_original" />
+    <item type="id" name="learning_ai_corrected" />
+</resources>

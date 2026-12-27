@@ -39,3 +39,21 @@ variable "android_logout_urls" {
   type        = list(string)
   default     = ["englishlearning://auth/logout"]
 }
+
+variable "llm_base_url" {
+  description = "OpenAI-compatible 9router API base URL."
+  type        = string
+  default     = "https://9router.onprem.site/v1"
+}
+
+variable "llm_model" {
+  description = "Default LLM model used for writing evaluation."
+  type        = string
+  default     = "cx/gpt-5.6-sol"
+}
+
+variable "llm_api_key_param" {
+  description = "SSM SecureString parameter name storing the 9router API key."
+  type        = string
+  default     = "/nt118-english-learning/dev/9router-api-key"
+}

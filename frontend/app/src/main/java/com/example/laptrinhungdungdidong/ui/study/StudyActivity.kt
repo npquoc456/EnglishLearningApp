@@ -1,6 +1,10 @@
 package com.example.laptrinhungdungdidong.ui.study
 
 import android.Manifest
+import android.content.Intent
+import com.example.laptrinhungdungdidong.data.learning.LearningStore
+import com.example.laptrinhungdungdidong.data.learning.DeckCache
+import com.example.laptrinhungdungdidong.ui.learning.PracticeActivity
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
@@ -31,6 +35,11 @@ import java.util.Date
 import java.util.Locale
 
 class StudyActivity : AppCompatActivity() {
+    companion object { const val EXTRA_WEAK_ONLY = "WEAK_ONLY" }
+    private val learningStore by lazy { LearningStore(this) }
+    private var shownAt = SystemClock.elapsedRealtime()
+    private var analyticsRecorded = false
+    private var offlineReading = false
     private lateinit var binding: ActivityStudyBinding
     private lateinit var ttsHelper: TtsHelper
     private lateinit var recorder: FlashcardRecorder
@@ -76,6 +85,7 @@ class StudyActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { finishSession() }
         })
+        learningStore.beginFlashcardSession(deckId, binding.tvStudyDeckTitle.text.toString())
         setupRecyclerViews()
         setupListeners()
         loadCards()
@@ -144,7 +154,8 @@ class StudyActivity : AppCompatActivity() {
         binding.tabLearn.setOnClickListener { mode = "LEARN"; applyMode() }
         binding.tabReview.setOnClickListener { mode = "REVIEW"; applyMode() }
         binding.tabDictation.setOnClickListener {
-            Toast.makeText(this, "Chức năng nghe chép chưa triển khai", Toast.LENGTH_SHORT).show()
+            startActivity(Intent(this, PracticeActivity::class.java)
+                .putExtra(PracticeActivity.EXTRA_MODE, "listening").putExtra("DECK_ID", deckId))
         }
         binding.btnToggleUnlearned.setOnClickListener {
             isUnlearnedVisible = !isUnlearnedVisible
@@ -173,7 +184,8 @@ class StudyActivity : AppCompatActivity() {
             try {
                 val res = ApiClient.service.getCardsByDeckId(deckId)
                 if (!res.isSuccessful) {
-                    showEmptyState("Không tải được thẻ (HTTP ${res.code()})"); return@launch
+                    if (!loadOfflineCards()) showEmptyState("Không tải được thẻ (HTTP ${res.code()})")
+                    return@launch
                 }
                 allCards.clear()
                 allCards.addAll(res.body().orEmpty())
@@ -184,23 +196,40 @@ class StudyActivity : AppCompatActivity() {
                 }
                 applyMode()
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { showEmptyState("Không kết nối được máy chủ") }
+            catch (_: Exception) { if (!loadOfflineCards()) showEmptyState("Không kết nối được máy chủ") }
         }
+    }
+
+    private fun loadOfflineCards(): Boolean {
+        val cache = DeckCache(this)
+        val cards = cache.cards(deckId)
+        if (cards.isEmpty()) return false
+        offlineReading = true
+        allCards.clear(); allCards.addAll(cards)
+        progress.clear(); cache.progress(deckId).forEach { progress[it.cardId] = it }
+        mode = "LEARN"
+        applyMode()
+        Toast.makeText(this, "Đang đọc thẻ đã tải. Kết nối mạng để lưu đánh giá SRS.", Toast.LENGTH_LONG).show()
+        return true
     }
 
     private fun applyMode() {
         if (recorder.isRecording) stopRecording()
         cardsList.clear()
         val now = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date())
-        cardsList.addAll(if (mode == "LEARN") allCards else allCards.filter { card ->
-            val next = progress[card.id]?.nextReviewAt
-            next == null || next.take(19) <= now
-        })
+        val weakOnly = intent.getBooleanExtra(EXTRA_WEAK_ONLY, false)
+        val weak = learningStore.weakTerms()
+        cardsList.addAll(if (weakOnly) allCards.filter { it.term.lowercase() in weak }
+            else if (mode == "LEARN") allCards else allCards.filter { card ->
+                val next = progress[card.id]?.nextReviewAt
+                next == null || next.take(19) <= now
+            })
         currentIndex = 0
         binding.tabLearn.alpha = if (mode == "LEARN") 1f else 0.6f
         binding.tabReview.alpha = if (mode == "REVIEW") 1f else 0.6f
         if (cardsList.isEmpty()) {
             showEmptyState(if (allCards.isEmpty()) "Bộ thẻ chưa có từ vựng"
+            else if (weakOnly) "Bộ thẻ này chưa có từ bị đánh giá Quên trong 20 phiên gần nhất."
             else "Chưa đến hạn ôn. Chọn tab Học để xem tất cả thẻ.")
         } else displayCurrentCard()
         refreshLists()
@@ -246,11 +275,16 @@ class StudyActivity : AppCompatActivity() {
         isFrontShowing = true
         binding.layoutCardFront.visibility = View.VISIBLE
         binding.layoutCardBack.visibility = View.GONE
-        binding.tvCardTerm.text = card.term
+        shownAt = SystemClock.elapsedRealtime()
+        val reverse = SessionManager(this).getUser()?.defaultStudyDirection == "VI_TO_EN"
+        binding.tvCardTerm.text = if (reverse) card.definition else card.term
+        binding.tvCardTerm.textSize = 28f * learningStore.fontScale()
+        binding.tvCardDefinition.textSize = 20f * learningStore.fontScale()
         binding.tvCardWordType.text = (card.wordType ?: "từ vựng") + " •"
         binding.tvCardIpa.text = card.ipaPronunciation ?: ""
-        binding.tvCardDefinition.text = card.definition
-        binding.tvCardExample.visibility = View.GONE
+        binding.tvCardDefinition.text = if (reverse) card.term else card.definition
+        binding.tvCardExample.text = card.exampleSentence.orEmpty()
+        binding.tvCardExample.visibility = if (card.exampleSentence.isNullOrBlank()) View.GONE else View.VISIBLE
         binding.tvCardPagination.text = "Thẻ ${currentIndex + 1} / ${cardsList.size}"
         binding.tvNextReview.text = progress[card.id]?.nextReviewAt?.let {
             "Lịch ôn tiếp: " + it.replace('T', ' ').take(16)
@@ -258,7 +292,7 @@ class StudyActivity : AppCompatActivity() {
         binding.btnPlaybackRecording.isEnabled = recordings[card.id]?.exists() == true
         binding.tvRecordingStatus.text = if (binding.btnPlaybackRecording.isEnabled) "Có bản ghi để nghe lại"
             else "Chạm micro để thu âm"
-        setRatingEnabled(!savingReview && !savingSession && !ratedCards.containsKey(card.id))
+        setRatingEnabled(!offlineReading && !savingReview && !savingSession && !ratedCards.containsKey(card.id))
         if (SessionManager(this).getUser()?.autoPlayAudio != false) ttsHelper.speak(card.term)
     }
 
@@ -313,7 +347,8 @@ class StudyActivity : AppCompatActivity() {
     private fun rateCard(rating: String) {
         val card = getCurrentCard() ?: return
         val user = SessionManager(this).getUser() ?: return
-        if (savingReview || savingSession) return
+        if (savingReview || savingSession || offlineReading) return
+        val decisionMs = SystemClock.elapsedRealtime() - shownAt
         savingReview = true
         setRatingEnabled(false)
         lifecycleScope.launch {
@@ -326,6 +361,7 @@ class StudyActivity : AppCompatActivity() {
                 }
                 progress[card.id] = saved
                 ratedCards[card.id] = rating
+                learningStore.recordFlashcard(card.term, rating != "AGAIN", decisionMs)
                 refreshLists()
                 val next = cardsList.indices.firstOrNull { !ratedCards.containsKey(cardsList[it].id) }
                 if (next == null) {
@@ -348,6 +384,7 @@ class StudyActivity : AppCompatActivity() {
         if (savingSession || savingReview) return
         if (ratedCards.isEmpty()) { finish(); return }
         val user = SessionManager(this).getUser() ?: return
+        if (!analyticsRecorded) { learningStore.finishFlashcardSession(); analyticsRecorded = true }
         savingSession = true
         setRatingEnabled(false)
         lifecycleScope.launch {

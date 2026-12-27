@@ -28,6 +28,26 @@ output "dynamodb_table_name" {
   value       = aws_dynamodb_table.app_data.name
 }
 
+output "flashcard_sessions_table_name" {
+  description = "DynamoDB table storing flashcard practice sessions for analytics."
+  value       = aws_dynamodb_table.flashcard_sessions.name
+}
+
+output "writing_reviews_table_name" {
+  description = "DynamoDB table storing AI writing evaluation history."
+  value       = aws_dynamodb_table.writing_reviews.name
+}
+
+output "streaks_table_name" {
+  description = "DynamoDB table storing daily learning streaks and reminder settings."
+  value       = aws_dynamodb_table.streaks.name
+}
+
+output "llm_model" {
+  description = "LLM model used by the writing evaluation endpoint."
+  value       = var.llm_model
+}
+
 output "avatars_bucket_name" {
   description = "Private S3 bucket storing user avatars."
   value       = aws_s3_bucket.avatars.bucket

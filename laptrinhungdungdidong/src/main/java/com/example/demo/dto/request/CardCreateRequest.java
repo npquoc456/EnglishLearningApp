@@ -27,5 +27,11 @@ public class CardCreateRequest {
     @Size(max = 500, message = "Link audio tối đa 500 ký tự")
     private String audioUrl;
 
+    @Size(max = 4000)
+    private String exampleSentence;
+
+    @Size(max = 2000)
+    private String synonyms;
+
     private Integer orderIndex;
 }

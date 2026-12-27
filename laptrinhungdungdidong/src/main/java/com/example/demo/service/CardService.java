@@ -34,6 +34,8 @@ public class CardService {
         card.setWordType(request.getWordType());
         card.setIpaPronunciation(request.getIpaPronunciation());
         card.setAudioUrl(request.getAudioUrl());
+        card.setExampleSentence(request.getExampleSentence());
+        card.setSynonyms(request.getSynonyms());
         card.setOrderIndex(request.getOrderIndex());
 
         cards savedCard = cardRepository.save(card);
@@ -78,6 +80,8 @@ public class CardService {
         if (request.getWordType() != null) card.setWordType(request.getWordType());
         if (request.getIpaPronunciation() != null) card.setIpaPronunciation(request.getIpaPronunciation());
         if (request.getAudioUrl() != null) card.setAudioUrl(request.getAudioUrl());
+        if (request.getExampleSentence() != null) card.setExampleSentence(request.getExampleSentence());
+        if (request.getSynonyms() != null) card.setSynonyms(request.getSynonyms());
         if (request.getOrderIndex() != null) card.setOrderIndex(request.getOrderIndex());
 
         cards updatedCard = cardRepository.save(card);
@@ -107,6 +111,8 @@ public class CardService {
                 .wordType(card.getWordType())
                 .ipaPronunciation(card.getIpaPronunciation())
                 .audioUrl(card.getAudioUrl())
+                .exampleSentence(card.getExampleSentence())
+                .synonyms(card.getSynonyms())
                 .orderIndex(card.getOrderIndex())
                 .createdAt(card.getCreatedAt())
                 .build();

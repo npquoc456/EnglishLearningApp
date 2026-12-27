@@ -1,8 +1,10 @@
 package com.example.englishlearningsoftware;
 
 import androidx.test.core.app.ActivityScenario;
+import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -16,6 +18,11 @@ import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
 @RunWith(AndroidJUnit4.class)
 public class AuthUiTest {
+    @Before
+    public void clearSessionBeforeTest() {
+        SessionStore.clear(ApplicationProvider.getApplicationContext());
+    }
+
     @Test
     public void signUpTabSurvivesActivityRecreation() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {

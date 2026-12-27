@@ -7,6 +7,7 @@
     android:background="#F5F6F8">
 
     <ScrollView
+        android:id="@+id/homeScrollView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clipToPadding="false"
@@ -34,6 +35,7 @@
                     android:layout_weight="1"
                     android:orientation="vertical">
                     <TextView
+                        android:id="@+id/tvGreeting"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Chào buổi sáng"
@@ -92,11 +94,14 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/cardWeeklyProgress"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:background="@drawable/bg_profile_card"
+                android:clickable="true"
                 android:elevation="2dp"
+                android:focusable="true"
                 android:orientation="vertical"
                 android:padding="16dp">
                 <LinearLayout
@@ -180,8 +185,11 @@
                     android:textSize="18sp"
                     android:textStyle="bold" />
                 <TextView
+                    android:id="@+id/btnViewAllVocab"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:focusable="true"
                     android:text="Xem tất cả"
                     android:textColor="#B5162B"
                     android:textSize="12sp" />
@@ -198,11 +206,14 @@
                     android:layout_height="wrap_content"
                     android:orientation="horizontal">
                     <LinearLayout
+                        android:id="@+id/cardTopicSport"
                         android:layout_width="158dp"
                         android:layout_height="118dp"
                         android:layout_marginEnd="10dp"
                         android:background="@drawable/bg_profile_card"
+                        android:clickable="true"
                         android:elevation="2dp"
+                        android:focusable="true"
                         android:orientation="vertical"
                         android:padding="12dp">
                         <TextView
@@ -226,15 +237,18 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="25 từ   10/25"
+                            android:text="8 từ · Thể thao"
                             android:textColor="#858B94"
                             android:textSize="11sp" />
                     </LinearLayout>
                     <LinearLayout
+                        android:id="@+id/cardTopicRestaurant"
                         android:layout_width="158dp"
                         android:layout_height="118dp"
                         android:background="@drawable/bg_profile_card"
+                        android:clickable="true"
                         android:elevation="2dp"
+                        android:focusable="true"
                         android:orientation="vertical"
                         android:padding="12dp">
                         <TextView
@@ -258,7 +272,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="20 từ   9/20"
+                            android:text="8 từ · Nhà hàng"
                             android:textColor="#858B94"
                             android:textSize="11sp" />
                     </LinearLayout>
@@ -393,6 +407,8 @@
                 <include android:id="@+id/btnOpenListening" layout="@layout/item_home_exercise" />
                 <include android:id="@+id/btnOpenFillBlank" layout="@layout/item_home_exercise" />
                 <include android:id="@+id/btnOpenWriting" layout="@layout/item_home_exercise" />
+                <include android:id="@+id/btnOpenAiWriting" layout="@layout/item_home_exercise" />
+                <include android:id="@+id/btnOpenSpeaking" layout="@layout/item_home_exercise" />
             </LinearLayout>
 
             <TextView

@@ -41,9 +41,16 @@ locals {
     "POST /me/avatar/upload-url",
     "GET /flashcards",
     "POST /flashcards",
+    "POST /flashcards/enrich",
     "DELETE /flashcards/{id}",
     "POST /attempts",
     "GET /attempts/summary",
+    "POST /analytics/flashcard-sessions",
+    "GET /analytics/flashcard-summary",
+    "POST /writing/evaluate",
+    "GET /writing/history",
+    "GET /streaks",
+    "PUT /streaks/reminder",
   ])
 }
 

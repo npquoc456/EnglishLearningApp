@@ -6,6 +6,22 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import android.widget.LinearLayout
+import android.widget.EditText
+import android.widget.TextView
+import android.widget.Button
+import android.text.Editable
+import android.text.TextWatcher
+import androidx.appcompat.app.AlertDialog
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.example.laptrinhungdungdidong.data.learning.LearningStore
+import com.example.laptrinhungdungdidong.data.learning.LearningApi
+import com.example.laptrinhungdungdidong.data.learning.DeckCache
+import com.example.laptrinhungdungdidong.ui.learning.PracticeActivity
+import com.example.laptrinhungdungdidong.ui.learning.AiWritingActivity
+import com.example.laptrinhungdungdidong.utils.StudyReminder
+import com.example.laptrinhungdungdidong.data.learning.LearningSearch
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -29,6 +45,8 @@ class HomeFragment : Fragment() {
     private lateinit var sessionManager: SessionManager
     private lateinit var ttsHelper: TtsHelper
     private lateinit var urgentAdapter: UrgentCardAdapter
+    private var availableDecks: List<DeckResponse> = emptyList()
+    private var learningStatus: TextView? = null
     private var firstDeckId: Long? = null
     private var firstDeckTitle: String? = null
 
@@ -55,6 +73,7 @@ class HomeFragment : Fragment() {
         }
 
         setupUrgentRecyclerView()
+        setupLearningPanel()
 
         binding.btnCreateDeckFromHome.setOnClickListener {
             startActivity(Intent(requireContext(), CreateDeckActivity::class.java))
@@ -78,6 +97,102 @@ class HomeFragment : Fragment() {
         super.onResume()
         loadUserData()
         loadHomeData()
+        StudyReminder(requireContext()).schedule()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val store = LearningStore(requireContext())
+            store.syncPending()
+            learningStatus?.text = store.syncStatus()
+        }
+    }
+
+    private fun setupLearningPanel() {
+        val panel = binding.learningPanel
+        fun label(text: String, size: Float = 14f) = TextView(requireContext()).apply {
+            this.text = text; textSize = size
+            setTextColor(requireContext().getColor(com.example.laptrinhungdungdidong.R.color.text_primary))
+            setPadding(0, 8, 0, 8)
+        }
+        panel.addView(label("LUYỆN TẬP", 16f))
+        val search = EditText(requireContext()).apply { hint = "Tìm bài tập (có hoặc không dấu)"; setSingleLine(true) }
+        panel.addView(search)
+        val filters = ChipGroup(requireContext()).apply { isSingleSelection = true; isSelectionRequired = true }
+        var selected = "Tất cả"
+        val entries = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val exercises = listOf(
+            Triple("quiz", "Trắc nghiệm từ vựng", "Đọc"),
+            Triple("fill_blank", "Điền từ vào câu", "Đọc"),
+            Triple("listening", "Nghe và chọn từ", "Nghe"),
+            Triple("writing", "Viết từ tiếng Anh", "Viết"),
+            Triple("ai", "Luyện viết câu AI · Sửa ngữ pháp & chính tả", "Viết"),
+            Triple("speaking", "Luyện nói tiếng Anh", "Nói")
+        )
+        fun render() {
+            entries.removeAllViews()
+            val query = LearningSearch.normalize(search.text.toString())
+            exercises.filter { (_, title, skill) -> (selected == "Tất cả" || skill == selected) &&
+                LearningSearch.normalize("$title $skill").contains(query) }.forEach { (mode, title, _) ->
+                entries.addView(Button(requireContext()).apply {
+                    text = title; isAllCaps = false
+                    setTextColor(requireContext().getColor(com.example.laptrinhungdungdidong.R.color.primary))
+                    setOnClickListener { if (mode == "ai") startActivity(Intent(requireContext(), AiWritingActivity::class.java)) else launchPractice(mode) }
+                })
+            }
+            if (entries.childCount == 0) entries.addView(label("Không có bài tập phù hợp"))
+        }
+        listOf("Tất cả", "Nghe", "Nói", "Đọc", "Viết").forEachIndexed { index, skill ->
+            filters.addView(Chip(requireContext()).apply {
+                id = View.generateViewId(); text = skill; isCheckable = true; isChecked = index == 0
+                setOnClickListener { selected = skill; render() }
+            })
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { render() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        panel.addView(filters); panel.addView(entries); render()
+        panel.addView(Button(requireContext()).apply { text = "Thống kê & ôn từ yếu"; isAllCaps = false; setOnClickListener { showAnalytics() } })
+        learningStatus = label(LearningStore(requireContext()).syncStatus(), 12f)
+        panel.addView(learningStatus)
+    }
+
+    private fun launchPractice(mode: String) {
+        fun open(deck: DeckResponse?) {
+            startActivity(Intent(requireContext(), PracticeActivity::class.java).apply {
+                putExtra(PracticeActivity.EXTRA_MODE, mode)
+                if (deck != null) { putExtra("DECK_ID", deck.id); putExtra("DECK_TITLE", deck.title) }
+            })
+        }
+        if (availableDecks.isEmpty()) { open(null); return }
+        AlertDialog.Builder(requireContext()).setTitle("Chọn bộ từ để luyện tập")
+            .setItems(availableDecks.map { it.title }.toTypedArray()) { _, index -> open(availableDecks[index]) }
+            .setNegativeButton("Hủy", null).show()
+    }
+
+    private fun showAnalytics() {
+        val store = LearningStore(requireContext())
+        val sessions = store.sessions()
+        val weak = store.weakWords()
+        val slow = store.slowWords()
+        val text = buildString {
+            append("${sessions.size}/20 phiên ôn gần nhất · ${store.cardCount()} lượt thẻ\n")
+            append("${store.exerciseCount()} bài tập đã hoàn thành\n\n")
+            append("Từ hay sai\n")
+            append(if (weak.isEmpty()) "Chưa có từ sai" else weak.take(10).joinToString("\n") { "${it.word}: sai ${it.wrong}/${it.attempts}" })
+            append("\n\nTừ quyết định chậm\n")
+            append(if (slow.isEmpty()) "Chưa có dữ liệu thời gian" else slow.joinToString("\n") { "${it.word}: ${"%.1f".format(it.averageMs / 1000.0)} giây" })
+            append("\n\n${store.syncStatus()}")
+        }
+        AlertDialog.Builder(requireContext()).setTitle("Tiến bộ thực tế trên thiết bị").setMessage(text)
+            .setPositiveButton("Ôn từ yếu") { _, _ ->
+                val deckIds = weak.map { it.deckId }.filter { it > 0 }.distinct()
+                if (deckIds.isEmpty()) Toast.makeText(requireContext(), "Hãy đánh giá thẻ trong bộ từ để có danh sách ôn từ yếu", Toast.LENGTH_LONG).show()
+                else AlertDialog.Builder(requireContext()).setTitle("Chọn bộ có từ yếu")
+                    .setItems(deckIds.map { id -> availableDecks.firstOrNull { it.id == id }?.title ?: "Bộ thẻ #$id" }.toTypedArray()) { _, index ->
+                        startActivity(Intent(requireContext(), StudyActivity::class.java)
+                            .putExtra("DECK_ID", deckIds[index]).putExtra("DECK_TITLE", "Ôn từ yếu").putExtra(StudyActivity.EXTRA_WEAK_ONLY, true))
+                    }.setNegativeButton("Hủy", null).show()
+            }.setNegativeButton("Đóng", null).show()
     }
 
     private fun setupUrgentRecyclerView() {
@@ -133,11 +248,19 @@ class HomeFragment : Fragment() {
 
     private fun loadHomeData() {
         val user = sessionManager.getUser() ?: return
+        val context = requireContext().applicationContext
+        val account = LearningStore.accountKey(context)
+        val cache = DeckCache(context)
         viewLifecycleOwner.lifecycleScope.launch {
+            var showingDownloadedDecks = false
+            binding.btnStartSRS.text = "▶ Ôn ngay  ~5 phút"
             try {
                 val decksRes = ApiClient.service.getDecksByUserId(user.id)
+                if (_binding == null || LearningStore.accountKey(context) != account) return@launch
+                if (!decksRes.isSuccessful || decksRes.body() == null) throw java.io.IOException("Không tải được bộ thẻ")
                 if (decksRes.isSuccessful && decksRes.body() != null && decksRes.body()!!.isNotEmpty()) {
                     val decks = decksRes.body()!!
+                    availableDecks = decks
                     val first = decks.first()
                     firstDeckId = first.id
                     firstDeckTitle = first.title
@@ -168,6 +291,7 @@ class HomeFragment : Fragment() {
                     }
                 } else {
                     // No decks: 0 cards, hide "Ôn ngay" (Ảnh 1)
+                    availableDecks = emptyList()
                     firstDeckId = null
                     firstDeckTitle = null
                     binding.tvDueCardCount.text = "0 thẻ cần ôn"
@@ -181,11 +305,17 @@ class HomeFragment : Fragment() {
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                firstDeckId = null
-                firstDeckTitle = null
-                binding.tvDueCardCount.text = "0 thẻ cần ôn"
-                binding.layoutSRSAction.visibility = View.GONE
-                binding.layoutNoCardsDue.visibility = View.VISIBLE
+                if (_binding == null || LearningStore.accountKey(context) != account) return@launch
+                showingDownloadedDecks = true
+                availableDecks = cache.decks()
+                val first = availableDecks.firstOrNull { cache.cards(it.id).isNotEmpty() }
+                firstDeckId = first?.id
+                firstDeckTitle = first?.title
+                val downloadedCards = availableDecks.sumOf { cache.cards(it.id).size }
+                binding.tvDueCardCount.text = if (downloadedCards == 0) "Chưa có thẻ tải về để đọc ngoại tuyến" else "$downloadedCards thẻ đã tải · đọc ngoại tuyến"
+                binding.btnStartSRS.text = "Đọc thẻ đã tải"
+                binding.layoutSRSAction.visibility = if (first == null) View.GONE else View.VISIBLE
+                binding.layoutNoCardsDue.visibility = if (first == null) View.VISIBLE else View.GONE
                 binding.layoutSRSControls.visibility = View.GONE
                 binding.pbSRS.progress = 0
                 binding.tvSrsMastered.text = "● Đã thuộc: 0"
@@ -194,7 +324,7 @@ class HomeFragment : Fragment() {
             }
 
             // Real SRS counters; no guessed "mastered" or fake completion progress.
-            try {
+            if (!showingDownloadedDecks) try {
                 val summaryResponse = ApiClient.service.getStudySummary(user.id)
                 if (summaryResponse.isSuccessful) {
                     val stat = summaryResponse.body()
@@ -266,6 +396,33 @@ class HomeFragment : Fragment() {
                 binding.tvWeeklyStudyTime.text = "0p"
             }
 
+            if (!sessionManager.isDemoMode()) {
+                try {
+                    val streaks = LearningApi.request(requireContext(), "GET", "streaks")
+                    val streak = streaks.optInt("currentStreak")
+                    binding.tvHeaderStreak.text = "$streak ngày"
+                    binding.tvHeatStreak.text = "$streak ngày liên tiếp 🔥"
+                    binding.tvStreakCardTitle.text = if (streak > 0) "Chuỗi $streak ngày liên tục! ✪" else "Bắt đầu chuỗi học tập! ✪"
+                    binding.tvStreakCardSub.text = if (streaks.optBoolean("learnedToday")) "Đã hoàn thành hoạt động học hôm nay" else "Học hôm nay để giữ chuỗi"
+                    val days = streaks.optJSONArray("last7Days")
+                    val dots = listOf(binding.dotDay1, binding.dotDay2, binding.dotDay3, binding.dotDay4, binding.dotDay5, binding.dotDay6, binding.dotDay7)
+                    val heat = listOf(binding.heatDay2, binding.heatDay3, binding.heatDay4, binding.heatDay5, binding.heatDay6, binding.heatDay7, binding.root.findViewById<TextView>(com.example.laptrinhungdungdidong.R.id.heatDayCN))
+                    if (days != null) for (i in 0 until minOf(7, days.length())) {
+                        val day = days.getJSONObject(i)
+                        val active = day.optBoolean("active")
+                        dots[i].setBackgroundResource(if (active) com.example.laptrinhungdungdidong.R.drawable.bg_burgundy_button else com.example.laptrinhungdungdidong.R.drawable.bg_pill_gray)
+                        val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(day.optString("date"))
+                        if (date != null) {
+                            val calendar = java.util.Calendar.getInstance().apply { time = date }
+                            val index = (calendar.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
+                            heat[index].text = if (active) day.optInt("activitiesCount").toString() else "-"
+                            heat[index].setBackgroundResource(if (active) com.example.laptrinhungdungdidong.R.drawable.bg_pill_red else com.example.laptrinhungdungdidong.R.drawable.bg_pill_gray)
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { /* Existing card streak remains visible if learning server is offline. */ }
+            }
+
             // Urgent cards
             binding.rvUrgentCards.visibility = View.GONE
             binding.tvEmptyHomeUrgent.visibility = View.VISIBLE
@@ -276,6 +433,7 @@ class HomeFragment : Fragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         ttsHelper.shutdown()
+        learningStatus = null
         _binding = null
     }
 }

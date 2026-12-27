@@ -9,7 +9,9 @@ data class CardResponse(
     val ipaPronunciation: String? = null,
     val audioUrl: String? = null,
     val orderIndex: Int? = null,
-    val createdAt: String? = null
+    val createdAt: String? = null,
+    val exampleSentence: String? = null,
+    val synonyms: String? = null
 )
 
 data class CardCreateRequest(
@@ -19,5 +21,7 @@ data class CardCreateRequest(
     val wordType: String? = null,
     val ipaPronunciation: String? = null,
     val audioUrl: String? = null,
-    val orderIndex: Int? = null
+    val orderIndex: Int? = null,
+    val exampleSentence: String? = null,
+    val synonyms: String? = null
 )

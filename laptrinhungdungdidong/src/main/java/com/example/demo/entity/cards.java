@@ -43,6 +43,12 @@ public class cards {
     @Column (name = "audio_url", length = 500)
     private String audioUrl; 
 
+    @Column(name = "example_sentence", columnDefinition = "TEXT")
+    private String exampleSentence;
+
+    @Column(name = "synonyms", length = 2000)
+    private String synonyms;
+
     @Column (name = "order_index")
     private Integer orderIndex; 
 

@@ -22,8 +22,8 @@ public class CloudApi {
     private final HttpUrl baseUrl;
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(40, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
             .build();
 
     public interface JsonCallback {
@@ -193,6 +193,89 @@ public class CloudApi {
             return enqueueJson(request, callback);
         } catch (JSONException e) {
             callback.onError(0, "Không thể tạo dữ liệu kết quả bài tập.");
+            return null;
+        }
+    }
+
+    public Call submitFlashcardSession(String idToken,
+                                       org.json.JSONArray items,
+                                       JsonCallback callback) {
+        try {
+            JSONObject payload = new JSONObject().put("items", items);
+            Request request = authBuilder("analytics/flashcard-sessions", idToken)
+                    .post(RequestBody.create(payload.toString(), JSON))
+                    .build();
+            return enqueueJson(request, callback);
+        } catch (JSONException e) {
+            callback.onError(0, "Không thể tạo dữ liệu phiên luyện Flashcard.");
+            return null;
+        }
+    }
+
+    public Call getFlashcardAnalytics(String idToken, JsonCallback callback) {
+        Request request = authBuilder("analytics/flashcard-summary", idToken).get().build();
+        return enqueueJson(request, callback);
+    }
+
+    public Call evaluateWriting(String idToken,
+                                String prompt,
+                                String userText,
+                                JsonCallback callback) {
+        try {
+            JSONObject payload = new JSONObject()
+                    .put("prompt", prompt == null ? "" : prompt)
+                    .put("userText", userText);
+            Request request = authBuilder("writing/evaluate", idToken)
+                    .post(RequestBody.create(payload.toString(), JSON))
+                    .build();
+            return enqueueJson(request, callback);
+        } catch (JSONException e) {
+            callback.onError(0, "Không thể tạo yêu cầu chấm bài viết.");
+            return null;
+        }
+    }
+
+    public Call getWritingHistory(String idToken, JsonCallback callback) {
+        Request request = authBuilder("writing/history", idToken).get().build();
+        return enqueueJson(request, callback);
+    }
+
+    public Call enrichFlashcard(String idToken, String word, JsonCallback callback) {
+        try {
+            JSONObject payload = new JSONObject().put("word", word);
+            Request request = authBuilder("flashcards/enrich", idToken)
+                    .post(RequestBody.create(payload.toString(), JSON))
+                    .build();
+            return enqueueJson(request, callback);
+        } catch (JSONException e) {
+            callback.onError(0, "Không thể tạo yêu cầu điền tự động.");
+            return null;
+        }
+    }
+
+    public Call getStreaks(String idToken, JsonCallback callback) {
+        Request request = authBuilder("streaks", idToken).get().build();
+        return enqueueJson(request, callback);
+    }
+
+    public Call updateReminder(String idToken,
+                               boolean enabled,
+                               int hour,
+                               int minute,
+                               String timezone,
+                               JsonCallback callback) {
+        try {
+            JSONObject payload = new JSONObject()
+                    .put("enabled", enabled)
+                    .put("hour", hour)
+                    .put("minute", minute)
+                    .put("timezone", timezone == null ? "Asia/Ho_Chi_Minh" : timezone);
+            Request request = authBuilder("streaks/reminder", idToken)
+                    .put(RequestBody.create(payload.toString(), JSON))
+                    .build();
+            return enqueueJson(request, callback);
+        } catch (JSONException e) {
+            callback.onError(0, "Không thể tạo dữ liệu cài đặt nhắc nhở.");
             return null;
         }
     }

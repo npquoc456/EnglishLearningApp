@@ -53,6 +53,7 @@ public class ListeningActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_listening);
+        EdgeToEdgeHelper.apply(findViewById(R.id.listeningRoot));
 
         initTts();
         bindViews();

@@ -11,6 +11,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -20,6 +21,8 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import org.json.JSONObject;
+
+import java.util.Calendar;
 
 public class HomeActivity extends AppCompatActivity {
     public static final String EXTRA_FIRST_NAME = "firstName";
@@ -58,13 +61,38 @@ public class HomeActivity extends AppCompatActivity {
 
         findViewById(R.id.btnOpenFlashcards).setOnClickListener(
                 view -> openIfInstalled("FlashcardActivity"));
+        findViewById(R.id.btnViewAllVocab).setOnClickListener(
+                view -> openIfInstalled("FlashcardActivity"));
+        findViewById(R.id.cardTopicSport).setOnClickListener(view -> {
+            Intent intent = new Intent(HomeActivity.this, FlashcardActivity.class);
+            intent.putExtras(getIntent());
+            intent.putExtra(FlashcardActivity.EXTRA_DECK_NAME, VocabularyDecks.DECK_PLAY_SPORT);
+            startActivity(intent);
+        });
+        findViewById(R.id.cardTopicRestaurant).setOnClickListener(view -> {
+            Intent intent = new Intent(HomeActivity.this, FlashcardActivity.class);
+            intent.putExtras(getIntent());
+            intent.putExtra(FlashcardActivity.EXTRA_DECK_NAME, VocabularyDecks.DECK_RESTAURANT);
+            startActivity(intent);
+        });
         findViewById(R.id.btnOpenCamera).setOnClickListener(
                 view -> openIfInstalled("ScannerActivity"));
 
         setupExercises(savedInstanceState);
 
-        findViewById(R.id.btnOpenPractice).setOnClickListener(
-                view -> openIfInstalled("QuizActivity", "PracticeActivity", "ExerciseActivity"));
+        findViewById(R.id.btnOpenPractice).setOnClickListener(view -> {
+            selectedSkill = "";
+            filterExercises();
+            ScrollView scroll = findViewById(R.id.homeScrollView);
+            View filters = findViewById(R.id.exerciseFilters);
+            scroll.post(() -> scroll.smoothScrollTo(0, Math.max(0, filters.getTop() - 32)));
+        });
+
+        findViewById(R.id.cardWeeklyProgress).setOnClickListener(view -> {
+            Intent intent = new Intent(HomeActivity.this, AnalyticsActivity.class);
+            intent.putExtras(getIntent());
+            startActivity(intent);
+        });
 
         btnLogout.setOnClickListener(view -> {
             if (!preview) {
@@ -99,13 +127,15 @@ public class HomeActivity extends AppCompatActivity {
                     : getString(R.string.welcome_name, name));
             syncProfileAndStatsFromCloud();
         }
+        TextView greeting = findViewById(R.id.tvGreeting);
+        if (greeting != null) {
+            int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            greeting.setText(hour < 12 ? "Chào buổi sáng" : (hour < 18 ? "Chào buổi chiều" : "Chào buổi tối"));
+        }
     }
 
     private void syncProfileAndStatsFromCloud() {
-        if (!SessionStore.isSignedIn(this)) {
-            return;
-        }
-        new CloudApi().getMe(SessionStore.getIdToken(this), new CloudApi.JsonCallback() {
+        SessionStore.withFreshToken(this, idToken -> new CloudApi().getMe(idToken, new CloudApi.JsonCallback() {
             @Override
             public void onSuccess(JSONObject body) {
                 runOnUiThread(() -> {
@@ -139,17 +169,21 @@ public class HomeActivity extends AppCompatActivity {
             @Override
             public void onError(int code, String message) {
             }
-        });
+        }));
     }
 
     private void setupExercises(Bundle savedInstanceState) {
         // Keep the filter list aligned with the implemented exercise screens.
         exerciseList = findViewById(R.id.exerciseList);
         exerciseSearch = findViewById(R.id.etExerciseSearch);
-        setupExercise(R.id.btnOpenQuiz, "Trắc nghiệm từ vựng", "Đọc", QuizActivity.class);
-        setupExercise(R.id.btnOpenListening, "Nghe và chọn từ", "Nghe", ListeningActivity.class);
-        setupExercise(R.id.btnOpenFillBlank, "Điền từ vào câu", "Đọc", FillBlankActivity.class);
-        setupExercise(R.id.btnOpenWriting, "Viết từ tiếng Anh", "Viết", WritingActivity.class);
+        setupExercise(R.id.btnOpenQuiz, "Trắc nghiệm từ vựng", "Đọc", "5 câu hỏi", QuizActivity.class, null);
+        setupExercise(R.id.btnOpenListening, "Nghe và chọn từ", "Nghe", "5 câu hỏi", ListeningActivity.class, null);
+        setupExercise(R.id.btnOpenFillBlank, "Điền từ vào câu", "Đọc", "5 câu hỏi", FillBlankActivity.class, null);
+        setupExercise(R.id.btnOpenWriting, "Viết từ tiếng Anh", "Viết", "5 câu hỏi", WritingActivity.class,
+                intent -> intent.putExtra(WritingActivity.EXTRA_AI_MODE, false));
+        setupExercise(R.id.btnOpenAiWriting, "Luyện viết câu AI", "Viết", "Chấm ngữ pháp & chính tả AI", WritingActivity.class,
+                intent -> intent.putExtra(WritingActivity.EXTRA_AI_MODE, true));
+        setupExercise(R.id.btnOpenSpeaking, "Luyện nói tiếng Anh", "Nói", "5 câu luyện phát âm", SpeakingActivity.class, null);
         skillFilters = new Button[]{findViewById(R.id.filterAll), findViewById(R.id.filterListening),
                 findViewById(R.id.filterSpeaking), findViewById(R.id.filterReading),
                 findViewById(R.id.filterWriting)};
@@ -172,13 +206,21 @@ public class HomeActivity extends AppCompatActivity {
         filterExercises();
     }
 
-    private void setupExercise(int id, String title, String skill, Class<?> activityClass) {
+    private void setupExercise(int id, String title, String skill, String subtitle,
+                               Class<?> activityClass,
+                               java.util.function.Consumer<Intent> customizer) {
         View card = findViewById(id);
         card.setTag(skill);
         ((TextView) card.findViewById(R.id.exerciseTitle)).setText(title);
         ((TextView) card.findViewById(R.id.exerciseSkill)).setText(skill);
-        View.OnClickListener start = view -> startActivity(
-                new Intent(this, activityClass).putExtras(getIntent()));
+        ((TextView) card.findViewById(R.id.exerciseSubtitle)).setText(subtitle);
+        View.OnClickListener start = view -> {
+            Intent target = new Intent(this, activityClass).putExtras(getIntent());
+            if (customizer != null) {
+                customizer.accept(target);
+            }
+            startActivity(target);
+        };
         card.setOnClickListener(start);
         card.setFocusable(true);
         View button = card.findViewById(R.id.btnStartExercise);

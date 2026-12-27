@@ -136,6 +136,37 @@ public final class SessionStore {
         prefs(context).edit().clear().apply();
     }
 
+    public static void withFreshToken(Context context, java.util.function.Consumer<String> onToken) {
+        if (!isSignedIn(context)) {
+            return;
+        }
+        String currentToken = getIdToken(context);
+        if (!isTokenExpiringSoon(context)) {
+            onToken.accept(currentToken);
+            return;
+        }
+        String refreshToken = getRefreshToken(context);
+        if (refreshToken.isEmpty()) {
+            onToken.accept(currentToken);
+            return;
+        }
+        final Context appContext = context.getApplicationContext();
+        new CognitoAuthApi().refreshTokens(refreshToken, new CognitoAuthApi.AuthCallback() {
+            @Override
+            public void onSuccess(CognitoAuthApi.TokenResult tokens) {
+                boolean keep = prefs(appContext).getBoolean(KEY_KEEP_SIGNED_IN, true);
+                saveTokens(appContext, tokens.idToken, tokens.accessToken,
+                        tokens.refreshToken, tokens.expiresInSeconds, keep);
+                onToken.accept(tokens.idToken);
+            }
+
+            @Override
+            public void onError(String errorType, String message) {
+                onToken.accept(currentToken);
+            }
+        });
+    }
+
     private static JSONObject decodeJwtPayload(String jwt) {
         if (jwt == null) {
             return null;

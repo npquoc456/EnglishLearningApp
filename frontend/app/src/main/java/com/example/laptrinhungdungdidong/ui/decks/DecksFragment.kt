@@ -13,6 +13,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.laptrinhungdungdidong.MainActivity
 import com.example.laptrinhungdungdidong.data.api.ApiClient
+import com.example.laptrinhungdungdidong.data.learning.DeckCache
+import com.example.laptrinhungdungdidong.data.learning.LearningStore
 import com.example.laptrinhungdungdidong.data.models.DeckResponse
 import com.example.laptrinhungdungdidong.data.models.DeckUpdateRequest
 import com.example.laptrinhungdungdidong.data.session.SessionManager
@@ -29,6 +31,7 @@ class DecksFragment : Fragment() {
 
     private lateinit var deckAdapter: DeckAdapter
     private var allDecks: List<DeckResponse> = emptyList()
+    private var showingDownloadedDecks = false
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -94,6 +97,10 @@ class DecksFragment : Fragment() {
     }
 
     private fun showDeckOptionsMenu(anchorView: View, deck: DeckResponse) {
+        if (showingDownloadedDecks) {
+            Toast.makeText(requireContext(), "Bản tải về chỉ để đọc. Kết nối máy chủ để sửa hoặc xóa bộ thẻ.", Toast.LENGTH_LONG).show()
+            return
+        }
         val popup = androidx.appcompat.widget.PopupMenu(requireContext(), anchorView)
         popup.menu.add(0, 1, 0, "✏  Chỉnh sửa bộ thẻ")
         popup.menu.add(0, 2, 1, "🗑  Xóa bộ thẻ")
@@ -200,30 +207,37 @@ class DecksFragment : Fragment() {
                         (it.categoryTag?.contains(query, ignoreCase = true) == true)
             }
             deckAdapter.updateData(filtered)
-            binding.tvDeckCountBadge.text = "${filtered.size} kết quả"
+            updateVisibility(filtered)
+            binding.tvDeckCountBadge.text = "${filtered.size} kết quả" + if (showingDownloadedDecks) " · ngoại tuyến" else ""
         }
     }
 
     private fun loadDecks() {
-        val user = SessionManager(requireContext()).getUser() ?: return
+        val context = requireContext().applicationContext
+        val user = SessionManager(context).getUser() ?: return
+        val account = LearningStore.accountKey(context)
+        val cache = DeckCache(context)
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val res = ApiClient.service.getDecksByUserId(user.id)
+                if (_binding == null || LearningStore.accountKey(context) != account) return@launch
                 if (res.isSuccessful && res.body() != null) {
+                    showingDownloadedDecks = false
                     allDecks = res.body()!!
-                    deckAdapter.updateData(allDecks)
-                    updateVisibility(allDecks)
                 } else {
-                    allDecks = emptyList()
-                    deckAdapter.updateData(allDecks)
-                    updateVisibility(allDecks)
+                    showingDownloadedDecks = true
+                    allDecks = cache.decks()
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                allDecks = emptyList()
-                deckAdapter.updateData(allDecks)
-                updateVisibility(allDecks)
+                if (_binding == null || LearningStore.accountKey(context) != account) return@launch
+                showingDownloadedDecks = true
+                allDecks = cache.decks()
             }
+            filterDecks(binding.etSearchDeck.text.toString())
+            if (showingDownloadedDecks) Toast.makeText(context,
+                if (allDecks.isEmpty()) "Chưa kết nối được máy chủ và chưa có bộ thẻ tải về."
+                else "Đang mở bộ thẻ đã tải. Kết nối mạng để lưu đánh giá SRS.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -231,11 +245,11 @@ class DecksFragment : Fragment() {
         if (decks.isEmpty()) {
             binding.rvDecks.visibility = View.GONE
             binding.layoutEmptyDecks.visibility = View.VISIBLE
-            binding.tvDeckCountBadge.text = "0 đang học"
+            binding.tvDeckCountBadge.text = if (showingDownloadedDecks) "0 bộ tải về" else "0 đang học"
         } else {
             binding.rvDecks.visibility = View.VISIBLE
             binding.layoutEmptyDecks.visibility = View.GONE
-            binding.tvDeckCountBadge.text = "${decks.size} đang học"
+            binding.tvDeckCountBadge.text = if (showingDownloadedDecks) "${decks.size} ngoại tuyến · chỉ đọc" else "${decks.size} đang học"
         }
     }
 

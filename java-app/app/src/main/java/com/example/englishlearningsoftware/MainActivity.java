@@ -130,7 +130,7 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         } else if (id == R.id.btnGoogleLogin) {
             startGoogleLogin();
         } else if (id == R.id.tvForgotPassword) {
-            showMessage("Vui lòng dùng Google hoặc đặt lại mật khẩu trên AWS Cognito.");
+            showForgotPasswordDialog();
         } else if (id == R.id.btnSubmit) {
             if (signUp) {
                 register();
@@ -386,6 +386,107 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
                             }
                         }))
                 .setNegativeButton("Đóng", null)
+                .show();
+    }
+
+    private void showForgotPasswordDialog() {
+        EditText emailInput = new EditText(this);
+        emailInput.setHint("Nhập email đã đăng ký");
+        emailInput.setInputType(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        emailInput.setText(etLoginEmail.getText().toString().trim());
+        int pad = (int) (18 * getResources().getDisplayMetrics().density);
+        emailInput.setPadding(pad, pad, pad, pad);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Quên mật khẩu")
+                .setMessage("Cognito sẽ gửi mã OTP đặt lại mật khẩu tới email của bạn.")
+                .setView(emailInput)
+                .setPositiveButton("Gửi mã OTP", (dialog, which) -> {
+                    String email = emailInput.getText().toString().trim();
+                    if (email.isEmpty()) {
+                        showMessage("Vui lòng nhập email.");
+                        return;
+                    }
+                    setLoading(true);
+                    pendingCall = authApi.forgotPassword(email, new CognitoAuthApi.SimpleCallback() {
+                        @Override
+                        public void onSuccess() {
+                            updateUi(() -> {
+                                pendingCall = null;
+                                setLoading(false);
+                                showConfirmForgotPasswordDialog(email);
+                            });
+                        }
+
+                        @Override
+                        public void onError(String errorType, String message) {
+                            updateUi(() -> {
+                                pendingCall = null;
+                                setLoading(false);
+                                showMessage(message);
+                            });
+                        }
+                    });
+                })
+                .setNegativeButton("Hủy", null)
+                .show();
+    }
+
+    private void showConfirmForgotPasswordDialog(String email) {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (18 * getResources().getDisplayMetrics().density);
+        container.setPadding(pad, pad / 2, pad, 0);
+
+        EditText codeInput = new EditText(this);
+        codeInput.setHint("Mã OTP 6 số");
+        codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        container.addView(codeInput);
+
+        EditText passInput = new EditText(this);
+        passInput.setHint("Mật khẩu mới (≥12 ký tự, hoa/thường/số/đặc biệt)");
+        passInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        container.addView(passInput);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Đặt lại mật khẩu")
+                .setMessage("Nhập mã OTP đã gửi tới " + email)
+                .setView(container)
+                .setPositiveButton("Đổi mật khẩu", (dialog, which) -> {
+                    String code = codeInput.getText().toString().trim();
+                    String newPass = passInput.getText().toString();
+                    if (code.isEmpty()) {
+                        showMessage("Vui lòng nhập mã OTP.");
+                        return;
+                    }
+                    if (!CognitoAuthApi.isValidCognitoPassword(newPass)) {
+                        showMessage("Mật khẩu cần ≥12 ký tự, gồm chữ hoa, chữ thường, số và ký tự đặc biệt.");
+                        return;
+                    }
+                    setLoading(true);
+                    pendingCall = authApi.confirmForgotPassword(email, code, newPass,
+                            new CognitoAuthApi.SimpleCallback() {
+                                @Override
+                                public void onSuccess() {
+                                    updateUi(() -> {
+                                        pendingCall = null;
+                                        setLoading(false);
+                                        etLoginEmail.setText(email);
+                                        showMessage("Đổi mật khẩu thành công! Vui lòng đăng nhập lại.");
+                                    });
+                                }
+
+                                @Override
+                                public void onError(String errorType, String message) {
+                                    updateUi(() -> {
+                                        pendingCall = null;
+                                        setLoading(false);
+                                        showMessage(message);
+                                    });
+                                }
+                            });
+                })
+                .setNegativeButton("Hủy", null)
                 .show();
     }
 

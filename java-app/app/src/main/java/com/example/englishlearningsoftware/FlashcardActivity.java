@@ -2,7 +2,10 @@ package com.example.englishlearningsoftware;
 
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.speech.tts.TextToSpeech;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.Button;
@@ -16,12 +19,18 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 public class FlashcardActivity extends AppCompatActivity {
+    public static final String EXTRA_DECK_NAME = "deck_name";
+    public static final String EXTRA_FOCUS_WORDS = "focus_words";
 
     private FlashcardDbHelper dbHelper;
 
@@ -43,6 +52,17 @@ public class FlashcardActivity extends AppCompatActivity {
     private Button btnNextCard;
     private Button btnBackHome;
     private Button btnToggleAddForm;
+    private Button btnOpenAnalytics;
+    private Button btnCardForgot;
+    private Button btnCardRemembered;
+    private Button btnSpeakCard;
+    private Button btnAiEnrichWord;
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private String activeDeckName;
+    private ArrayList<String> focusWords;
+    private long cardShownAtMs;
+    private final JSONArray pendingSessionItems = new JSONArray();
 
     private EditText etNewWord;
     private EditText etNewType;
@@ -67,12 +87,21 @@ public class FlashcardActivity extends AppCompatActivity {
         cloudApi = new CloudApi();
         isCloudMode = !getIntent().getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)
                 && SessionStore.isSignedIn(this);
+        activeDeckName = getIntent().getStringExtra(EXTRA_DECK_NAME);
+        focusWords = getIntent().getStringArrayListExtra(EXTRA_FOCUS_WORDS);
+
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                int res = tts.setLanguage(Locale.ENGLISH);
+                ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED;
+            }
+        });
 
         anhXaView();
 
         loadDataTuDatabase();
 
-        if (isCloudMode) {
+        if (isCloudMode && activeDeckName == null && (focusWords == null || focusWords.isEmpty())) {
             syncFlashcardsFromCloud();
         }
 
@@ -128,6 +157,30 @@ public class FlashcardActivity extends AppCompatActivity {
         btnNextCard = findViewById(R.id.btnNextCard);
         btnBackHome = findViewById(R.id.btnBackHome);
         btnToggleAddForm = findViewById(R.id.btnToggleAddForm);
+        btnOpenAnalytics = findViewById(R.id.btnOpenAnalytics);
+        btnCardForgot = findViewById(R.id.btnCardForgot);
+        btnCardRemembered = findViewById(R.id.btnCardRemembered);
+        btnSpeakCard = findViewById(R.id.btnSpeakCard);
+        btnAiEnrichWord = findViewById(R.id.btnAiEnrichWord);
+
+        btnSpeakCard.setOnClickListener(v -> {
+            if (ttsReady && !flashcardList.isEmpty() && currentIndex < flashcardList.size()) {
+                tts.speak(flashcardList.get(currentIndex).getWord(), TextToSpeech.QUEUE_FLUSH, null, "flashcard_word");
+            }
+        });
+
+        btnAiEnrichWord.setOnClickListener(v -> enrichWordWithAi());
+
+        btnOpenAnalytics.setOnClickListener(v -> {
+            btnOpenAnalytics.setEnabled(false);
+            flushPracticeSession(() -> runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing()) return;
+                btnOpenAnalytics.setEnabled(true);
+                startActivity(new Intent(this, AnalyticsActivity.class).putExtras(getIntent()));
+            }));
+        });
+        btnCardForgot.setOnClickListener(v -> recordCardReview(false));
+        btnCardRemembered.setOnClickListener(v -> recordCardReview(true));
 
         etNewWord = findViewById(R.id.etNewWord);
         etNewType = findViewById(R.id.etNewType);
@@ -140,7 +193,31 @@ public class FlashcardActivity extends AppCompatActivity {
 
     private void loadDataTuDatabase() {
         flashcardList.clear();
-        flashcardList.addAll(dbHelper.getAllFlashcards());
+        if (activeDeckName != null && !activeDeckName.isEmpty()) {
+            flashcardList.addAll(VocabularyDecks.getDeck(activeDeckName));
+        } else if (focusWords != null && !focusWords.isEmpty()) {
+            Set<String> target = new HashSet<>();
+            for (String w : focusWords) {
+                target.add(w.trim().toLowerCase(Locale.ROOT));
+            }
+            for (Flashcard card : dbHelper.getAllFlashcards()) {
+                if (card.getWord() != null && target.contains(card.getWord().trim().toLowerCase(Locale.ROOT))) {
+                    flashcardList.add(card);
+                }
+            }
+            if (flashcardList.isEmpty()) {
+                for (Flashcard card : VocabularyDecks.allCuratedWords()) {
+                    if (card.getWord() != null && target.contains(card.getWord().trim().toLowerCase(Locale.ROOT))) {
+                        flashcardList.add(card);
+                    }
+                }
+            }
+            if (flashcardList.isEmpty()) {
+                flashcardList.addAll(dbHelper.getAllFlashcards());
+            }
+        } else {
+            flashcardList.addAll(dbHelper.getAllFlashcards());
+        }
 
         if (adapter == null) {
             adapter = new FlashcardAdapter(this, R.layout.item_flashcard, flashcardList);
@@ -189,6 +266,110 @@ public class FlashcardActivity extends AppCompatActivity {
 
         layoutCardFront.setVisibility(View.VISIBLE);
         layoutCardBack.setVisibility(View.GONE);
+        cardShownAtMs = SystemClock.elapsedRealtime();
+    }
+
+    private void recordCardReview(boolean isCorrect) {
+        if (flashcardList.isEmpty() || currentIndex < 0 || currentIndex >= flashcardList.size()) {
+            return;
+        }
+        Flashcard card = flashcardList.get(currentIndex);
+        long elapsedMs = cardShownAtMs > 0 ? (SystemClock.elapsedRealtime() - cardShownAtMs) : 1000L;
+        if (elapsedMs < 50L) elapsedMs = 50L;
+        try {
+            JSONObject entry = new JSONObject();
+            entry.put("word", card.getWord());
+            entry.put("meaning", card.getMeaning() == null ? "" : card.getMeaning());
+            entry.put("isCorrect", isCorrect);
+            entry.put("responseTimeMs", elapsedMs);
+            pendingSessionItems.put(entry);
+        } catch (JSONException ignored) {
+        }
+
+        if (pendingSessionItems.length() >= 5) {
+            flushPracticeSession(null);
+        }
+        currentIndex = (currentIndex + 1) % flashcardList.size();
+        hienThiTheTo(currentIndex);
+    }
+
+    private void flushPracticeSession(Runnable onComplete) {
+        if (!isCloudMode || pendingSessionItems.length() == 0) {
+            if (onComplete != null) onComplete.run();
+            return;
+        }
+        JSONArray batch = new JSONArray();
+        for (int i = 0; i < pendingSessionItems.length(); i++) {
+            batch.put(pendingSessionItems.opt(i));
+        }
+        while (pendingSessionItems.length() > 0) {
+            pendingSessionItems.remove(0);
+        }
+        SessionStore.withFreshToken(this, idToken -> cloudApi.submitFlashcardSession(idToken, batch,
+                new CloudApi.JsonCallback() {
+                    @Override
+                    public void onSuccess(JSONObject body) {
+                        if (onComplete != null) onComplete.run();
+                    }
+
+                    @Override
+                    public void onError(int code, String message) {
+                        if (onComplete != null) onComplete.run();
+                    }
+                }));
+    }
+
+    @Override
+    protected void onStop() {
+        flushPracticeSession(null);
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+        }
+        super.onDestroy();
+    }
+
+    private void enrichWordWithAi() {
+        if (!isCloudMode) {
+            Toast.makeText(this, "Vui lòng đăng nhập AWS để dùng AI điền tự động.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String word = etNewWord.getText().toString().trim();
+        if (word.isEmpty()) {
+            Toast.makeText(this, "Hãy nhập từ tiếng Anh trước.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        btnAiEnrichWord.setEnabled(false);
+        btnAiEnrichWord.setText("Đang tra cứu bằng AI…");
+        SessionStore.withFreshToken(this, idToken -> cloudApi.enrichFlashcard(idToken, word,
+                new CloudApi.JsonCallback() {
+                    @Override
+                    public void onSuccess(JSONObject body) {
+                        runOnUiThread(() -> {
+                            if (isDestroyed() || isFinishing()) return;
+                            btnAiEnrichWord.setEnabled(true);
+                            btnAiEnrichWord.setText("✨ AI điền tự động (loại từ, nghĩa, ví dụ)");
+                            etNewType.setText(body.optString("type", ""));
+                            etNewMeaning.setText(body.optString("meaning", ""));
+                            etNewExample.setText(body.optString("example", ""));
+                        });
+                    }
+
+                    @Override
+                    public void onError(int code, String message) {
+                        runOnUiThread(() -> {
+                            if (isDestroyed() || isFinishing()) return;
+                            btnAiEnrichWord.setEnabled(true);
+                            btnAiEnrichWord.setText("✨ AI điền tự động (loại từ, nghĩa, ví dụ)");
+                            Toast.makeText(FlashcardActivity.this, "Lỗi AI: " + message, Toast.LENGTH_SHORT).show();
+                        });
+                    }
+                }));
     }
 
     private void xuLyLatThe() {

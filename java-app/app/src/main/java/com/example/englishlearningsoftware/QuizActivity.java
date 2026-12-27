@@ -12,9 +12,14 @@ import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+
 public class QuizActivity extends AppCompatActivity {
 
-    private static final String[][] QUESTIONS = {
+    private static final String[][] DEFAULT_QUESTIONS = {
         {
             "What is the meaning of the word 'vocabulary'?",
             "Từ vựng", "Quyển sách", "Bảng đen", "Cái bàn", "0"
@@ -37,6 +42,7 @@ public class QuizActivity extends AppCompatActivity {
         }
     };
 
+    private final String[][] questions = new String[5][];
     private int currentIndex   = 0;
     private int selectedOption = -1;
     private boolean answered   = false;
@@ -44,9 +50,9 @@ public class QuizActivity extends AppCompatActivity {
     private CountDownTimer countDownTimer;
     private static final long TIMER_MS = 30_000L;
 
-    private final String[] userAnswers    = new String[QUESTIONS.length];
-    private final String[] correctAnswers = new String[QUESTIONS.length];
-    private final String[] questionLabels = new String[QUESTIONS.length];
+    private final String[] userAnswers    = new String[5];
+    private final String[] correctAnswers = new String[5];
+    private final String[] questionLabels = new String[5];
 
     private TextView tvCounter, tvTimer, tvQuestion, tvTopic;
     private ProgressBar progressBar;
@@ -62,7 +68,9 @@ public class QuizActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_quiz);
+        EdgeToEdgeHelper.apply(findViewById(R.id.quizRoot));
 
+        buildSessionQuestions();
         bindViews();
         setupOptionClickListeners();
 
@@ -144,13 +152,53 @@ public class QuizActivity extends AppCompatActivity {
         btnCheck.setBackground(getDrawable(R.drawable.bg_primary_red));
     }
 
+    private void buildSessionQuestions() {
+        List<String[]> pool = new ArrayList<>();
+        List<Flashcard> cards = new FlashcardDbHelper(this).getAllFlashcards();
+        if (cards.size() >= 4) {
+            Collections.shuffle(cards, new Random());
+            int count = Math.min(cards.size(), 3);
+            for (int i = 0; i < count; i++) {
+                Flashcard target = cards.get(i);
+                List<String> distractors = new ArrayList<>();
+                for (Flashcard other : cards) {
+                    if (other != target && other.getMeaning() != null && !other.getMeaning().trim().isEmpty()) {
+                        distractors.add(other.getMeaning().trim());
+                    }
+                }
+                Collections.shuffle(distractors);
+                if (distractors.size() >= 3) {
+                    List<String> opts = new ArrayList<>();
+                    opts.add(target.getMeaning().trim());
+                    opts.add(distractors.get(0));
+                    opts.add(distractors.get(1));
+                    opts.add(distractors.get(2));
+                    Collections.shuffle(opts);
+                    int correctIdx = opts.indexOf(target.getMeaning().trim());
+                    pool.add(new String[]{
+                        "What is the meaning of '" + target.getWord() + "'?",
+                        opts.get(0), opts.get(1), opts.get(2), opts.get(3),
+                        String.valueOf(correctIdx)
+                    });
+                }
+            }
+        }
+        for (String[] dq : DEFAULT_QUESTIONS) {
+            if (pool.size() >= questions.length) break;
+            pool.add(dq);
+        }
+        for (int i = 0; i < questions.length; i++) {
+            questions[i] = pool.get(i);
+        }
+    }
+
     private void loadQuestion(int index) {
         cancelTimer();
         answered       = false;
         selectedOption = -1;
 
-        String[] q = QUESTIONS[index];
-        int total  = QUESTIONS.length;
+        String[] q = questions[index];
+        int total  = questions.length;
 
         tvCounter.setText((index + 1) + " / " + total);
         progressBar.setProgress((int) (((index + 1) / (float) total) * 100));
@@ -186,11 +234,11 @@ public class QuizActivity extends AppCompatActivity {
         answered = true;
         cancelTimer();
 
-        int correctIdx = Integer.parseInt(QUESTIONS[currentIndex][5]);
+        int correctIdx = Integer.parseInt(questions[currentIndex][5]);
         boolean isCorrect = (selectedOption == correctIdx);
         if (isCorrect) score++;
 
-        userAnswers[currentIndex] = QUESTIONS[currentIndex][selectedOption + 1];
+        userAnswers[currentIndex] = questions[currentIndex][selectedOption + 1];
 
         for (int i = 0; i < 4; i++) {
             optionLayouts[i].setEnabled(false);
@@ -223,18 +271,18 @@ public class QuizActivity extends AppCompatActivity {
         } else {
             layoutFeedback.setBackgroundColor(Color.parseColor("#FEE2E2"));
             tvFeedbackIcon.setText("❌");
-            tvFeedbackText.setText("Chưa đúng! Đáp án: " + QUESTIONS[currentIndex][correctIdx + 1]);
+            tvFeedbackText.setText("Chưa đúng! Đáp án: " + questions[currentIndex][correctIdx + 1]);
             tvFeedbackText.setTextColor(Color.parseColor("#DC2626"));
         }
 
         btnCheck.setVisibility(View.GONE);
         btnNext.setVisibility(View.VISIBLE);
-        boolean isLast = (currentIndex >= QUESTIONS.length - 1);
+        boolean isLast = (currentIndex >= questions.length - 1);
         btnNext.setText(isLast ? "XEM KẾT QUẢ 🏆" : "CÂU TIẾP THEO ▶");
     }
 
     private void nextQuestion() {
-        if (currentIndex >= QUESTIONS.length - 1) {
+        if (currentIndex >= questions.length - 1) {
             launchResult();
         } else {
             currentIndex++;
@@ -256,7 +304,7 @@ public class QuizActivity extends AppCompatActivity {
             public void onFinish() {
                 tvTimer.setText("00:00");
                 if (!answered) {
-                    int correctIdx = Integer.parseInt(QUESTIONS[currentIndex][5]);
+                    int correctIdx = Integer.parseInt(questions[currentIndex][5]);
                     userAnswers[currentIndex] = "(hết giờ)";
                     answered = true;
                     optionLayouts[correctIdx].setBackground(getDrawable(R.drawable.bg_quiz_option_correct));
@@ -265,12 +313,12 @@ public class QuizActivity extends AppCompatActivity {
                     layoutFeedback.setVisibility(View.VISIBLE);
                     layoutFeedback.setBackgroundColor(Color.parseColor("#FFF7ED"));
                     tvFeedbackIcon.setText("⏰");
-                    tvFeedbackText.setText("Hết giờ! Đáp án: " + QUESTIONS[currentIndex][correctIdx + 1]);
+                    tvFeedbackText.setText("Hết giờ! Đáp án: " + questions[currentIndex][correctIdx + 1]);
                     tvFeedbackText.setTextColor(Color.parseColor("#92400E"));
                     for (LinearLayout lo : optionLayouts) lo.setEnabled(false);
                     btnCheck.setVisibility(View.GONE);
                     btnNext.setVisibility(View.VISIBLE);
-                    boolean isLast = (currentIndex >= QUESTIONS.length - 1);
+                    boolean isLast = (currentIndex >= questions.length - 1);
                     btnNext.setText(isLast ? "XEM KẾT QUẢ 🏆" : "CÂU TIẾP THEO ▶");
                 }
             }
@@ -285,7 +333,7 @@ public class QuizActivity extends AppCompatActivity {
         Intent intent = new Intent(this, ResultActivity.class);
         intent.putExtra(ResultActivity.EXTRA_TYPE,      "Trắc Nghiệm");
         intent.putExtra(ResultActivity.EXTRA_SCORE,     score);
-        intent.putExtra(ResultActivity.EXTRA_TOTAL,     QUESTIONS.length);
+        intent.putExtra(ResultActivity.EXTRA_TOTAL,     questions.length);
         intent.putExtra(ResultActivity.EXTRA_QUESTIONS, questionLabels);
         intent.putExtra(ResultActivity.EXTRA_USER_ANS,  userAnswers);
         intent.putExtra(ResultActivity.EXTRA_CORRECT,   correctAnswers);

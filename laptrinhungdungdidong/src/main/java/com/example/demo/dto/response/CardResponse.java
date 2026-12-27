@@ -16,6 +16,8 @@ public class CardResponse {
     private String wordType;
     private String ipaPronunciation;
     private String audioUrl;
+    private String exampleSentence;
+    private String synonyms;
     private Integer orderIndex;
     private LocalDateTime createdAt;
 }

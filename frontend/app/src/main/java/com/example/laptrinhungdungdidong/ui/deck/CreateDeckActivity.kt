@@ -1,6 +1,8 @@
 package com.example.laptrinhungdungdidong.ui.deck
 
 import android.Manifest
+import com.example.laptrinhungdungdidong.data.learning.LearningApi
+import org.json.JSONObject
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -580,6 +582,31 @@ class CreateDeckActivity : AppCompatActivity() {
             }
         }
 
+        val enrichButton = com.google.android.material.button.MaterialButton(this).apply {
+            text = "✨ Điền IPA, nghĩa & ví dụ bằng AI"; isAllCaps = false
+            setOnClickListener {
+                val word = rowBinding.etTerm.text.toString().trim()
+                if (word.isBlank()) { rowBinding.etTerm.error = "Nhập từ tiếng Anh trước"; return@setOnClickListener }
+                isEnabled = false; text = "Đang bổ sung bằng AI..."
+                lifecycleScope.launch {
+                    try {
+                        val data = LearningApi.request(this@CreateDeckActivity, "POST", "flashcards/enrich", JSONObject().put("word", word))
+                        if (rowBinding in cardViews && rowBinding.etTerm.text.toString().trim() == word) {
+                            val ipa = data.optString("ipa", data.optString("ipaPronunciation", ""))
+                            if (ipa.isNotBlank()) rowBinding.etPhonetic.setText(ipa)
+                            rowBinding.etDefinition.setText(data.optString("meaning", data.optString("definition", "")))
+                            rowBinding.etExample.setText(data.optString("exampleSentence", data.optString("example", "")))
+                            val type = data.optString("wordType", data.optString("type"))
+                            if (type.isNotBlank()) rowBinding.etWordType.setText(type)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { Toast.makeText(this@CreateDeckActivity, "Chưa bổ sung được AI: ${e.message}", Toast.LENGTH_LONG).show() }
+                    finally { isEnabled = true; text = "✨ Điền IPA, nghĩa & ví dụ bằng AI" }
+                }
+            }
+        }
+        (rowBinding.root.getChildAt(0) as? android.widget.LinearLayout)?.addView(enrichButton)
+
         // Text-to-speech button to pronounce English term
         rowBinding.btnSpeakCardTerm.setOnClickListener {
             val word = rowBinding.etTerm.text.toString().trim()
@@ -638,7 +665,9 @@ class CreateDeckActivity : AppCompatActivity() {
                     term = t,
                     definition = d,
                     ipaPronunciation = p.ifEmpty { null },
-                    wordType = w.ifEmpty { null }
+                    wordType = w.ifEmpty { null },
+                    exampleSentence = row.etExample.text.toString().trim().ifEmpty { null },
+                    synonyms = row.etSynonyms.text.toString().trim().ifEmpty { null }
                 )
             } else null
         }
@@ -675,6 +704,8 @@ class CreateDeckActivity : AppCompatActivity() {
                             definition = cardReq.definition,
                             ipaPronunciation = cardReq.ipaPronunciation,
                             wordType = cardReq.wordType,
+                            exampleSentence = cardReq.exampleSentence,
+                            synonyms = cardReq.synonyms,
                             orderIndex = idx + 1
                         )
                         val cardResult = ApiClient.service.createCard(cReq)
