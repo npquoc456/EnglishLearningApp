@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="ai_exercise_topic" />
+    <item type="id" name="ai_exercise_mode" />
+    <item type="id" name="ai_exercise_difficulty" />
+    <item type="id" name="ai_exercise_easy" />
+    <item type="id" name="ai_exercise_medium" />
+    <item type="id" name="ai_exercise_hard" />
+    <item type="id" name="ai_exercise_count" />
+    <item type="id" name="ai_exercise_count_label" />
+    <item type="id" name="ai_exercise_generate" />
+    <item type="id" name="ai_exercise_status" />
+    <item type="id" name="ai_exercise_progress" />
+    <item type="id" name="ai_exercise_result" />
+    <item type="id" name="ai_exercise_start" />
+    <item type="id" name="ai_exercise_history" />
+    <item type="id" name="ai_exercise_refresh" />
+    <item type="id" name="ai_exercise_home" />
+</resources>

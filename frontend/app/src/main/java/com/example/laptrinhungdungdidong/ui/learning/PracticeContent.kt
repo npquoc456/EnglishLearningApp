@@ -9,7 +9,8 @@ data class PracticeQuestion(
     val answer: String,
     val choices: List<String> = emptyList(),
     val hint: String = "",
-    val spokenText: String = ""
+    val spokenText: String = "",
+    val explanationVi: String = ""
 )
 
 /** Question banks ported from the Java exercises; deck practice uses the signed-in user's cards. */

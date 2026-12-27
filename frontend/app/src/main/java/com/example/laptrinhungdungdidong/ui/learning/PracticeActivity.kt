@@ -39,12 +39,16 @@ class PracticeActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_MODE = "learning_mode"
         const val EXTRA_DECK_ID = "DECK_ID"
+        const val EXTRA_GENERATED_EXERCISE = "generated_exercise"
+        const val EXTRA_GENERATED_ACCOUNT = "generated_exercise_account"
         private val titles = mapOf("quiz" to "Trắc nghiệm từ vựng", "fill_blank" to "Điền từ vào câu",
             "listening" to "Nghe và chọn từ", "writing" to "Viết từ", "speaking" to "Luyện nói tiếng Anh")
     }
     private lateinit var content: LinearLayout
     private lateinit var tts: TtsHelper
     private var mode = "quiz"
+    private var generatedExercise = false
+    private lateinit var practiceAccount: String
     private var questions = emptyList<PracticeQuestion>()
     private var bankLabel = "Bộ câu hỏi luyện tập mẫu"
     private var index = 0
@@ -54,6 +58,7 @@ class PracticeActivity : AppCompatActivity() {
     private var recorded = false
     private var startedAt = SystemClock.elapsedRealtime()
     private var deadline = 0L
+    private var questionTimeMs = 30_000L
     private var timer: CountDownTimer? = null
     private val answers = mutableListOf<String>()
     private val correct = mutableListOf<Boolean>()
@@ -63,7 +68,7 @@ class PracticeActivity : AppCompatActivity() {
         if (granted) recognizeSpeech() else toast("Cần quyền micro để luyện nói. Bạn vẫn có thể bỏ qua câu.")
     }
     private val speechResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK && !answered && !results) {
+        if (result.resultCode == RESULT_OK && !answered && !results && accountStillCurrent()) {
             result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { spoken ->
                 selected = spoken
                 submit(PracticeContent.speakingAccuracy(questions[index].answer, spoken) >= 60)
@@ -73,16 +78,28 @@ class PracticeActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        practiceAccount = LearningStore.accountKey(this)
+        val generatedJson = intent.getStringExtra(EXTRA_GENERATED_EXERCISE)
+        generatedExercise = generatedJson != null || savedInstanceState?.getBoolean("generated") == true
         mode = intent.getStringExtra(EXTRA_MODE)?.takeIf { it in titles } ?: "quiz"
-        content = LearningUi.screen(this, titles.getValue(mode))
+        content = LearningUi.screen(this, if (generatedExercise) "Bài tập AI · ${AiExerciseContent.modeLabel(mode)}" else titles.getValue(mode))
         tts = TtsHelper(this)
+        if (generatedExercise) {
+            // The original owner cannot change when a rejected activity is recreated.
+            val owner = intent.getStringExtra(EXTRA_GENERATED_ACCOUNT)
+            if (owner != practiceAccount) {
+                showGeneratedError("Tài khoản đã thay đổi. Hãy mở lại bài từ lịch sử của tài khoản hiện tại.")
+                return
+            }
+        }
         if (savedInstanceState?.containsKey("questions") == true) {
             val rows = JSONArray(savedInstanceState.getString("questions"))
             questions = (0 until rows.length()).map { i ->
                 val q = rows.getJSONObject(i)
                 val choices = q.getJSONArray("choices")
                 PracticeQuestion(q.getString("prompt"), q.getString("answer"),
-                    (0 until choices.length()).map { choices.getString(it) }, q.optString("hint"), q.optString("spoken"))
+                    (0 until choices.length()).map { choices.getString(it) }, q.optString("hint"), q.optString("spoken"),
+                    q.optString("explanationVi"))
             }
             bankLabel = savedInstanceState.getString("bank") ?: bankLabel
             index = savedInstanceState.getInt("index")
@@ -92,10 +109,45 @@ class PracticeActivity : AppCompatActivity() {
             recorded = savedInstanceState.getBoolean("recorded")
             startedAt = savedInstanceState.getLong("started")
             deadline = savedInstanceState.getLong("deadline")
+            questionTimeMs = savedInstanceState.getLong("questionTimeMs", 30_000L)
             answers.addAll(savedInstanceState.getStringArrayList("answers").orEmpty())
             correct.addAll(savedInstanceState.getBooleanArray("correct")?.toList().orEmpty())
             if (results) showResults() else showQuestion()
-        } else loadQuestions()
+        } else if (generatedJson != null) loadGeneratedQuestions(generatedJson)
+        else loadQuestions()
+    }
+
+    private fun loadGeneratedQuestions(raw: String) {
+        try {
+            val exercise = AiExerciseContent.parse(raw)
+            require(exercise.mode == mode) { "Loại bài tập không khớp. Hãy mở lại bài từ lịch sử." }
+            questions = exercise.questions
+            questionTimeMs = when (exercise.difficulty) { "hard" -> 90_000L; "medium" -> 60_000L; else -> 45_000L }
+            bankLabel = "AI · ${exercise.title} · ${AiExerciseContent.difficultyLabel(exercise.difficulty)}"
+            answers.addAll(List(questions.size) { "" })
+            correct.addAll(List(questions.size) { false })
+            startedAt = SystemClock.elapsedRealtime()
+            showQuestion()
+        } catch (_: IllegalArgumentException) {
+            showGeneratedError("Bài tập AI chưa hợp lệ. Hãy quay lại tạo bài mới hoặc mở bài khác từ lịch sử.")
+        }
+    }
+
+    private fun showGeneratedError(message: String) {
+        content.removeAllViews()
+        content.addView(LearningUi.text(this, message, 16f, LearningUi.red))
+        content.addView(LearningUi.button(this, "Quay lại tạo bài").apply { setOnClickListener { finish() } })
+    }
+
+    private fun accountStillCurrent(): Boolean {
+        if (!generatedExercise || LearningStore.accountKey(this) == practiceAccount) return true
+        finish()
+        return false
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::practiceAccount.isInitialized) accountStillCurrent()
     }
 
     private fun loadQuestions() {
@@ -209,7 +261,8 @@ class PracticeActivity : AppCompatActivity() {
         } else if (mode == "writing") {
             card.addView(EditText(this).apply {
                 id = R.id.learning_answer
-                hint = "Nhập từ tiếng Anh…"; textSize = 19f; setSingleLine(true)
+                hint = if (generatedExercise) "Nhập từ hoặc cụm từ tiếng Anh…" else "Nhập từ tiếng Anh…"
+                textSize = 19f; setSingleLine(true)
                 setText(selected); isEnabled = !answered
                 addTextChangedListener { selected = it.toString(); check.isEnabled = selected.isNotBlank() }
             })
@@ -236,6 +289,7 @@ class PracticeActivity : AppCompatActivity() {
             feedback.addView(LearningUi.text(this, if (correct[index]) "✓ Chính xác!" else "Đáp án: ${q.answer}", 18f,
                 if (correct[index]) LearningUi.green else LearningUi.red, true))
             feedback.addView(LearningUi.text(this, "Bạn trả lời: ${answers[index].ifBlank { "Chưa trả lời" }}"))
+            if (q.explanationVi.isNotBlank()) feedback.addView(LearningUi.text(this, "Giải thích: ${q.explanationVi}"))
             if (mode == "speaking") {
                 feedback.addView(LearningUi.text(this, "Độ khớp từ: ${PracticeContent.speakingAccuracy(q.answer, answers[index])}%"))
                 feedback.addView(LearningUi.text(this, speakingComparison(q.answer, answers[index])))
@@ -255,7 +309,7 @@ class PracticeActivity : AppCompatActivity() {
     }
 
     private fun startTimer() {
-        if (deadline == 0L) deadline = SystemClock.elapsedRealtime() + 30_000
+        if (deadline == 0L) deadline = SystemClock.elapsedRealtime() + questionTimeMs
         val remaining = deadline - SystemClock.elapsedRealtime()
         if (remaining <= 0) {
             timerLabel?.post { if (!answered && !results) { selected = "Hết giờ"; submit(false) } }
@@ -269,7 +323,7 @@ class PracticeActivity : AppCompatActivity() {
     }
 
     private fun submit(isCorrect: Boolean) {
-        if (answered || results) return
+        if (answered || results || !accountStillCurrent()) return
         timer?.cancel(); answered = true
         answers[index] = selected
         correct[index] = isCorrect
@@ -297,6 +351,7 @@ class PracticeActivity : AppCompatActivity() {
     }
 
     private fun showResults() {
+        if (!accountStillCurrent()) return
         results = true; timer?.cancel()
         if (!recorded) {
             recorded = true
@@ -314,6 +369,7 @@ class PracticeActivity : AppCompatActivity() {
                 addView(LearningUi.text(this@PracticeActivity, "${if (correct[i]) "✓" else "✕"} ${q.prompt}", 16f, if (correct[i]) LearningUi.green else LearningUi.red, true))
                 addView(LearningUi.text(this@PracticeActivity, "Bạn trả lời: ${answers[i].ifBlank { "Bỏ qua" }}"))
                 addView(LearningUi.text(this@PracticeActivity, "Đáp án: ${q.answer}", 15f, LearningUi.green))
+                if (q.explanationVi.isNotBlank()) addView(LearningUi.text(this@PracticeActivity, "Giải thích: ${q.explanationVi}"))
             })
         }
         content.addView(LearningUi.button(this, "Luyện lại").apply {
@@ -329,14 +385,17 @@ class PracticeActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("generated", generatedExercise)
         if (questions.isEmpty()) return
         val rows = JSONArray()
         questions.forEach { q -> rows.put(JSONObject().put("prompt", q.prompt).put("answer", q.answer)
-            .put("choices", JSONArray(q.choices)).put("hint", q.hint).put("spoken", q.spokenText)) }
+            .put("choices", JSONArray(q.choices)).put("hint", q.hint).put("spoken", q.spokenText)
+            .put("explanationVi", q.explanationVi)) }
         outState.putString("questions", rows.toString()); outState.putString("bank", bankLabel)
         outState.putInt("index", index); outState.putString("selected", selected)
         outState.putBoolean("answered", answered); outState.putBoolean("results", results); outState.putBoolean("recorded", recorded)
         outState.putLong("started", startedAt); outState.putLong("deadline", deadline)
+        outState.putLong("questionTimeMs", questionTimeMs)
         outState.putStringArrayList("answers", ArrayList(answers)); outState.putBooleanArray("correct", correct.toBooleanArray())
     }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()

@@ -27,6 +27,10 @@ public class LearningController {
     public ObjectNode history(@AuthenticationPrincipal Jwt jwt) { return learning.writingHistory(user(jwt)); }
     @PostMapping("/flashcards/enrich")
     public ObjectNode enrich(@AuthenticationPrincipal Jwt jwt, @RequestBody JsonNode body) { user(jwt); return learning.enrich(body); }
+    @PostMapping("/exercises/generate")
+    public ObjectNode generateExercises(@AuthenticationPrincipal Jwt jwt, @RequestBody JsonNode body) { return learning.generateExercises(user(jwt), body); }
+    @GetMapping("/exercises/history")
+    public ObjectNode exerciseHistory(@AuthenticationPrincipal Jwt jwt) { return learning.exerciseHistory(user(jwt)); }
     @PostMapping("/attempts")
     public ObjectNode attempt(@AuthenticationPrincipal Jwt jwt, @RequestBody JsonNode body) { return learning.attempt(user(jwt), body); }
     @PostMapping("/analytics/flashcard-sessions")

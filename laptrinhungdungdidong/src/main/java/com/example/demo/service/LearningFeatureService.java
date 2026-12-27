@@ -48,6 +48,31 @@ public class LearningFeatureService {
     }
 
     @Transactional
+    public ObjectNode generateExercises(Long user, JsonNode body) {
+        String mode = text(body, "mode", 20, true);
+        String difficulty = text(body, "difficulty", 12, true);
+        String topic = text(body, "topic", 200, false);
+        int count = integer(body, "questionCount", 3, 10);
+        LearningAiService.validateExerciseSettings(mode, difficulty, topic, count);
+        if (topic.isEmpty()) topic = "Tiếng Anh tổng hợp";
+        String event = eventId(body);
+        Optional<LearningRecord> existing = records.findByUserIdAndKindAndEventId(user, "exercise", event);
+        if (existing.isPresent()) return read(existing.get());
+        ObjectNode generated = ai.generateExercises(mode, difficulty, topic, count);
+        // Settings and account identity belong to the request/server, never to model output.
+        generated.put("source", "ai").put("mode", mode).put("difficulty", difficulty)
+                .put("topic", topic).put("questionCount", count);
+        return save(user, "exercise", event, generated);
+    }
+
+    public ObjectNode exerciseHistory(Long user) {
+        ObjectNode result = mapper.createObjectNode();
+        ArrayNode items = result.putArray("items");
+        history(user, "exercise", 20).forEach(record -> items.add(read(record)));
+        return result;
+    }
+
+    @Transactional
     public ObjectNode attempt(Long user, JsonNode body) {
         String type = text(body, "exerciseType", 32, true);
         if (!Set.of("Quiz", "FillBlank", "Listening", "Writing", "Speaking",

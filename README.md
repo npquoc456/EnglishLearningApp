@@ -7,6 +7,7 @@
 | Vị trí | Tính năng |
 | --- | --- |
 | Trang chủ → Luyện tập | Trắc nghiệm có thời gian, điền từ, nghe chọn từ, viết từ, luyện nói; tìm kiếm không dấu và lọc Nghe/Nói/Đọc/Viết |
+| Trang chủ → Tạo bài tập bằng AI | Chọn chủ đề, loại bài, Dễ/Trung bình/Khó và 3–10 câu; làm bài, xem đáp án/giải thích tiếng Việt và mở lại 20 bộ gần nhất |
 | Trang chủ → Luyện viết câu AI | Chấm AI trực tuyến, kiểm tra cơ bản trên thiết bị, đánh dấu lỗi gạch đỏ, câu sửa màu xanh, giải thích tiếng Việt, nghe câu đã sửa và xem lịch sử |
 | Trang chủ → Thống kê & ôn từ yếu | Thống kê các phiên ôn gần nhất, từ hay sai, thời gian trả lời và ôn lại từ yếu |
 | Tạo bộ thẻ | Camera/Gemini của nhánh `nhat`, phát âm, bổ sung nghĩa và ví dụ bằng AI |
@@ -37,6 +38,23 @@ APK: `frontend/app/build/outputs/apk/debug/app-debug.apk`. Lệnh trên chạy u
 ## Spring backend và AI
 
 Backend chính nằm trong `laptrinhungdungdidong/`, dùng Java 17, MySQL và JWT hiện có. Các endpoint học tập mới nằm dưới `/api/learning/` và dùng cùng phiên đăng nhập với bộ thẻ. Cần cập nhật backend tương ứng để app gọi được các endpoint mới; build Android không tự triển khai máy chủ.
+
+### Tạo bài tập theo độ khó
+
+Mở **Trang chủ → Tạo bài tập bằng AI**, chọn một trong năm dạng: trắc nghiệm, điền từ, nghe chọn đáp án, viết từ/cụm từ hoặc luyện nói. Dễ tham chiếu A1–A2, Trung bình B1–B2, Khó C1–C2; AI điều chỉnh từ vựng, ngữ pháp và phương án gây nhiễu theo mức đã chọn. Chủ đề có thể để trống để luyện tổng hợp. Mỗi bộ có 3–10 câu, đáp án và giải thích tiếng Việt. Bài trắc nghiệm AI có 45/60/90 giây mỗi câu tương ứng ba mức.
+
+Sau khi tạo xong, bấm **Bắt đầu làm bài**. Đáp án và giải thích xuất hiện sau khi trả lời; màn kết quả cho phép làm lại cùng bộ mà không gọi tạo AI lần nữa. Danh sách **Bài tập AI đã tạo** lưu 20 bộ gần nhất trên máy chủ theo tài khoản. Chỉ hoàn thành bài mới ghi kết quả học; việc bấm tạo không tự tăng chuỗi học tập. Bài nói vẫn dùng độ khớp từ nhận diện; bài viết trong bộ này chấm đáp án từ/cụm từ, còn viết đoạn văn dùng màn Luyện viết câu AI riêng.
+
+API cùng phiên JWT:
+
+```http
+POST /api/learning/exercises/generate
+Content-Type: application/json
+
+{"mode":"quiz","difficulty":"medium","topic":"Du lịch","questionCount":5}
+```
+
+`mode` nhận `quiz`, `fill_blank`, `listening`, `writing`, `speaking`; `difficulty` nhận `easy`, `medium`, `hard`. `GET /api/learning/exercises/history` trả `{ "items": [...] }`. Máy chủ kiểm tra số câu, đáp án, lựa chọn và cấu trúc phản hồi trước khi lưu vào bảng `learning_records` hiện có; không cần migration bổ sung nếu migration học tập trước đó đã chạy. Khóa AI dùng cấu hình máy chủ ở dưới. Chế độ Demo, mất kết nối hoặc thiếu cấu hình AI sẽ báo rõ; app không tự thay bằng câu hỏi mẫu rồi gắn nhãn AI.
 
 Thiết lập trên máy chủ:
 

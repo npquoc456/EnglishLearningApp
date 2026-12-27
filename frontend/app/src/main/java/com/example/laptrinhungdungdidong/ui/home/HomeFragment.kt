@@ -20,6 +20,7 @@ import com.example.laptrinhungdungdidong.data.learning.LearningApi
 import com.example.laptrinhungdungdidong.data.learning.DeckCache
 import com.example.laptrinhungdungdidong.ui.learning.PracticeActivity
 import com.example.laptrinhungdungdidong.ui.learning.AiWritingActivity
+import com.example.laptrinhungdungdidong.ui.learning.AiExerciseActivity
 import com.example.laptrinhungdungdidong.utils.StudyReminder
 import com.example.laptrinhungdungdidong.data.learning.LearningSearch
 import androidx.fragment.app.Fragment
@@ -113,6 +114,13 @@ class HomeFragment : Fragment() {
             setPadding(0, 8, 0, 8)
         }
         panel.addView(label("LUYỆN TẬP", 16f))
+        panel.addView(Button(requireContext()).apply {
+            id = com.example.laptrinhungdungdidong.R.id.ai_exercise_home
+            text = "Tạo bài tập bằng AI"; isAllCaps = false
+            setTextColor(requireContext().getColor(com.example.laptrinhungdungdidong.R.color.primary))
+            setOnClickListener { startActivity(Intent(requireContext(), AiExerciseActivity::class.java)) }
+        })
+        panel.addView(label("Chọn chủ đề, độ khó và số câu hỏi cho bài luyện mới.", 12f))
         val search = EditText(requireContext()).apply { hint = "Tìm bài tập (có hoặc không dấu)"; setSingleLine(true) }
         panel.addView(search)
         val filters = ChipGroup(requireContext()).apply { isSingleSelection = true; isSelectionRequired = true }
